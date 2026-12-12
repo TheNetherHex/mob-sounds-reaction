@@ -1,0 +1,41 @@
+{
+	"schemaVersion": 1,
+	"id": "mob-sounds-reaction",
+	"version": "1.0.0",
+	"name": "Mob Sounds Reaction",
+	"description": "Hostile mobs dynamically hear your footsteps, block interactions, projectiles, and weather, with directional stealth vision, silent backstabs, custom enchantments, and a configurable HUD noise meter.",
+	"authors": [
+		"hex00"
+	],
+	"contact": {
+		"homepage": "https://modrinth.com/user/hex00",
+		"sources": ""
+	},
+	"license": "CC0-1.0",
+	"icon": "assets/mob-sounds-reaction/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"io.github.hex00.modsoundsreactions.MobSoundsReaction"
+		],
+		"client": [
+			"io.github.hex00.modsoundsreactions.client.MobSoundsReactionClient"
+		],
+		"modmenu": [
+			"io.github.hex00.modsoundsreactions.client.ModMenuIntegration"
+		]
+	},
+	"mixins": [
+		"mob-sounds-reaction.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.16.0",
+		"minecraft": "~26.4",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": "*",
+		"cloth-config": "*"
+	}
+}
