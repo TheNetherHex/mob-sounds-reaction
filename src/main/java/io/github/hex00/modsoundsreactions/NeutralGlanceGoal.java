@@ -29,7 +29,8 @@ public class NeutralGlanceGoal extends Goal {
         if (this.monster.getTarget() != null || !SoundRules.isCurrentlyNeutral(this.monster)) {
             return false;
         }
-        return this.monster.getAttached(MobSoundsReaction.SOUND_TARGET) != null;
+        SoundAlert alert = this.monster.getAttached(MobSoundsReaction.SOUND_TARGET);
+        return alert != null && !alert.hazard();
     }
 
     @Override

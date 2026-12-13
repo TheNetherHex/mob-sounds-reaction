@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -20,18 +21,22 @@ public final class SoundEmitter {
     private static final long STEP_COOLDOWN_TICKS = 30L;
     private static final long ACTION_COOLDOWN_TICKS = 5L;
     private static final long WORLD_POS_COOLDOWN_TICKS = 15L;
+    private static final long NEUTRAL_GLANCE_COOLDOWN_TICKS = 140L;
     private static final long PRIORITY_WINDOW_TICKS = 40L;
     private static final double LOUD_THRESHOLD = 17.0;
     private static final double LOUD_JUMP_DELTA = 5.0;
     private static final double ALERT_SCAN_RADIUS = 24.0;
     private static final double NEUTRAL_GLANCE_MAX_DIST = 12.0;
 
+    private static final double HAZARD_FLEE_MAX_DIST = 10.0;
+    private static final double HAZARD_FLEE_MAX_WALL_LOSS = 10.0;
+    private static final int SHORE_SEARCH_RADIUS = 9; // в пределах < 10 блоков от звука в воде
+
     private record CooldownEntry(long timestamp, double strength, boolean isStep) {}
 
-    private static final long NEUTRAL_GLANCE_COOLDOWN_TICKS = 140L; // 7 секунд между взглядами
-    private static final Map<UUID, Long> NEUTRAL_COOLDOWN_CACHE = new HashMap<>();
     private static final Map<UUID, CooldownEntry> COOLDOWN_CACHE = new HashMap<>();
     private static final Map<BlockPos, Long> WORLD_POS_COOLDOWN = new HashMap<>();
+    private static final Map<UUID, Long> NEUTRAL_COOLDOWN_CACHE = new HashMap<>();
     private static final Map<UUID, Integer> LAST_SENT_ALERT = new HashMap<>();
     private static long lastCleanupTick = 0L;
 
@@ -39,15 +44,26 @@ public final class SoundEmitter {
     }
 
     public static void emitSound(ServerLevel level, Vec3 soundPos, double rawStrength) {
-        emitSound(level, soundPos, rawStrength, null, false, false);
+        emitSound(level, soundPos, rawStrength, null, false, false, false);
     }
 
     public static void emitSound(ServerLevel level, Vec3 soundPos, double rawStrength, ServerPlayer sourcePlayer) {
-        emitSound(level, soundPos, rawStrength, sourcePlayer, false, false);
+        emitSound(level, soundPos, rawStrength, sourcePlayer, false, false, false);
     }
 
     public static void emitSound(ServerLevel level, Vec3 soundPos, double rawStrength, ServerPlayer sourcePlayer, boolean isStep) {
-        emitSound(level, soundPos, rawStrength, sourcePlayer, isStep, false);
+        emitSound(level, soundPos, rawStrength, sourcePlayer, isStep, false, false);
+    }
+
+    public static void emitSound(
+            ServerLevel level,
+            Vec3 soundPos,
+            double rawStrength,
+            ServerPlayer sourcePlayer,
+            boolean isStep,
+            boolean ignoreWeather
+    ) {
+        emitSound(level, soundPos, rawStrength, sourcePlayer, isStep, ignoreWeather, false);
     }
 
     public static void emitWorldSound(ServerLevel level, BlockPos pos, double rawStrength) {
@@ -60,7 +76,7 @@ public final class SoundEmitter {
             return;
         }
         WORLD_POS_COOLDOWN.put(pos.immutable(), gameTime);
-        emitSound(level, Vec3.atCenterOf(pos), rawStrength, null, false, false);
+        emitSound(level, Vec3.atCenterOf(pos), rawStrength, null, false, false, false);
     }
 
     public static void emitSound(
@@ -69,7 +85,8 @@ public final class SoundEmitter {
             double rawStrength,
             ServerPlayer sourcePlayer,
             boolean isStep,
-            boolean ignoreWeather
+            boolean ignoreWeather,
+            boolean isHazard
     ) {
         if (level == null || soundPos == null || rawStrength <= 0.0) {
             return;
@@ -100,8 +117,10 @@ public final class SoundEmitter {
         List<Monster> monsters = level.getEntitiesOfClass(Monster.class, searchBox);
         BlockPos alertPos = BlockPos.containing(soundPos);
 
+        boolean soundInWater = level.getFluidState(alertPos).is(FluidTags.WATER)
+                || (level.getBlockState(alertPos).isAir() && level.getFluidState(alertPos.below()).is(FluidTags.WATER));
+
         for (Monster monster : monsters) {
-            // 1. Мобы, уже ведущие бой, не отвлекаются на звуки
             if (monster.getTarget() != null) {
                 continue;
             }
@@ -112,60 +131,69 @@ public final class SoundEmitter {
                 continue;
             }
 
-            // 2. Приоритет цели: не перебиваем свежий более громкий звук
-            SoundAlert existingAlert = monster.getAttached(MobSoundsReaction.SOUND_TARGET);
-            if (existingAlert != null
-                    && existingAlert.strength() > effectiveStrength
-                    && (gameTime - existingAlert.timestamp()) < PRIORITY_WINDOW_TICKS) {
-                continue;
-            }
-
-            // 3. Трассировка луча через стены
             double rFinal = traceSoundThroughWalls(level, soundPos, eyePos, effectiveStrength);
             if (rFinal <= 0.0 || dist > rFinal) {
                 SoundDebug.logWallBlocked(level, sourcePlayer, monster, effectiveStrength, rFinal, dist);
                 continue;
             }
 
-            // 4. Анти-спам кулдаун
-            UUID monsterId = monster.getUUID();
-            CooldownEntry lastCheck = COOLDOWN_CACHE.get(monsterId);
-            if (lastCheck != null) {
-                long elapsed = gameTime - lastCheck.timestamp();
-                long cooldownWindow = isStep ? STEP_COOLDOWN_TICKS : ACTION_COOLDOWN_TICKS;
-                boolean bypassByAction = lastCheck.isStep() && !isStep;
-                boolean sameTickUpgrade = elapsed >= 0L && elapsed <= 1L && effectiveStrength > lastCheck.strength();
+            double wallLoss = effectiveStrength - rFinal;
+            boolean triggerFlee = isHazard
+                    && dist <= HAZARD_FLEE_MAX_DIST
+                    && wallLoss < HAZARD_FLEE_MAX_WALL_LOSS;
 
-                if (!bypassByAction && !sameTickUpgrade && elapsed >= 0L && elapsed < cooldownWindow) {
-                    boolean noticeablyLouder = (effectiveStrength >= lastCheck.strength() + LOUD_JUMP_DELTA)
-                            || (effectiveStrength >= LOUD_THRESHOLD && lastCheck.strength() < LOUD_THRESHOLD);
-                    if (!noticeablyLouder) {
-                        continue;
+            UUID monsterId = monster.getUUID();
+
+            if (!triggerFlee) {
+                SoundAlert existingAlert = monster.getAttached(MobSoundsReaction.SOUND_TARGET);
+                if (existingAlert != null
+                        && (existingAlert.hazard() || existingAlert.strength() > effectiveStrength)
+                        && (gameTime - existingAlert.timestamp()) < PRIORITY_WINDOW_TICKS) {
+                    continue;
+                }
+
+                CooldownEntry lastCheck = COOLDOWN_CACHE.get(monsterId);
+                if (lastCheck != null) {
+                    long elapsed = gameTime - lastCheck.timestamp();
+                    long cooldownWindow = isStep ? STEP_COOLDOWN_TICKS : ACTION_COOLDOWN_TICKS;
+                    boolean bypassByAction = lastCheck.isStep() && !isStep;
+                    boolean sameTickUpgrade = elapsed >= 0L && elapsed <= 1L && effectiveStrength > lastCheck.strength();
+
+                    if (!bypassByAction && !sameTickUpgrade && elapsed >= 0L && elapsed < cooldownWindow) {
+                        boolean noticeablyLouder = (effectiveStrength >= lastCheck.strength() + LOUD_JUMP_DELTA)
+                                || (effectiveStrength >= LOUD_THRESHOLD && lastCheck.strength() < LOUD_THRESHOLD);
+                        if (!noticeablyLouder) {
+                            continue;
+                        }
                     }
                 }
             }
             COOLDOWN_CACHE.put(monsterId, new CooldownEntry(gameTime, effectiveStrength, isStep));
 
-            // 5. Эффект «показалось» на дальней границе слышимости
             double nearZone = rFinal * 0.6;
             double chance = 1.0;
-            if (cfg.enableHearChance && dist > nearZone) {
+            if (!triggerFlee && cfg.enableHearChance && dist > nearZone) {
                 double falloffRange = rFinal * 0.4;
                 double t = falloffRange > 1e-6 ? Math.clamp((dist - nearZone) / falloffRange, 0.0, 1.0) : 1.0;
                 chance = 1.0 - t * 0.75;
             }
 
-            boolean heard = chance >= 1.0 || level.getRandom().nextDouble() <= chance;
-            boolean borderline = dist >= rFinal * 0.75;
-            SoundDebug.logSoundCheck(level, sourcePlayer, monster, effectiveStrength, rFinal, dist, chance, heard, borderline);
+            boolean heard = triggerFlee || chance >= 1.0 || level.getRandom().nextDouble() <= chance;
+            boolean borderline = !triggerFlee && dist >= rFinal * 0.75;
+            SoundDebug.logSoundCheck(level, sourcePlayer, monster, effectiveStrength, rFinal, dist, chance, heard, borderline, triggerFlee);
             if (!heard) {
                 continue;
             }
 
-            // 6. Нейтральные мобы (эндермены, зомби-пиглины, дневные пауки и т.д.)
-            // не копят confidence, не включают тревогу HUD и только спокойно оборачиваются на близкий звук
-            // 6. Нейтральные мобы (эндермены, зомби-пиглины, дневные пауки и т.д.)
-            // не копят confidence, не включают тревогу HUD и лишь изредка (раз в 7 сек) поворачивают голову на громкий близкий звук
+            if (triggerFlee) {
+                monster.setAttached(
+                        MobSoundsReaction.SOUND_TARGET,
+                        new SoundAlert(alertPos, alertPos, effectiveStrength, gameTime, false, true)
+                );
+                monster.setAttached(MobSoundsReaction.MOB_ALERT_STATE, 2);
+                continue;
+            }
+
             if (SoundRules.isCurrentlyNeutral(monster)) {
                 Long lastNeutral = NEUTRAL_COOLDOWN_CACHE.get(monsterId);
                 boolean onNeutralCooldown = lastNeutral != null
@@ -179,16 +207,24 @@ public final class SoundEmitter {
                     NEUTRAL_COOLDOWN_CACHE.put(monsterId, gameTime);
                     monster.setAttached(
                             MobSoundsReaction.SOUND_TARGET,
-                            new SoundAlert(alertPos, Math.min(effectiveStrength, 8.0), gameTime, true)
+                            new SoundAlert(alertPos, alertPos, Math.min(effectiveStrength, 8.0), gameTime, true, false)
                     );
                 }
                 continue;
             }
 
-            // 7. Враждебные (или уже заагренные) мобы: цель, статус для HUD и уверенность
+            // Для сухопутных мобов при звуке в воде ищем точку берега, но сохраняем actualSoundPos в воде для взгляда
+            BlockPos destPos = alertPos;
+            if (soundInWater && !SoundRules.isAquaticMonster(monster)) {
+                BlockPos shore = findNearestShorePos(level, alertPos, monster.position());
+                if (shore != null) {
+                    destPos = shore;
+                }
+            }
+
             monster.setAttached(
                     MobSoundsReaction.SOUND_TARGET,
-                    new SoundAlert(alertPos, effectiveStrength, gameTime, borderline)
+                    new SoundAlert(destPos, alertPos, effectiveStrength, gameTime, borderline, false)
             );
             int immediateState = effectiveStrength >= LOUD_THRESHOLD ? 2 : 1;
             Integer oldState = monster.getAttached(MobSoundsReaction.MOB_ALERT_STATE);
@@ -209,14 +245,13 @@ public final class SoundEmitter {
 
             MobMemory memory = monster.getAttached(MobSoundsReaction.MOB_MEMORY);
             if (memory == null) {
-                memory = new MobMemory(confidenceGain, alertPos, effectiveStrength >= 17.0 ? 180 : 0, gameTime);
+                memory = new MobMemory(confidenceGain, destPos, effectiveStrength >= 17.0 ? 180 : 0, gameTime);
                 monster.setAttached(MobSoundsReaction.MOB_MEMORY, memory);
             } else {
-                memory.addSoundConfidence(confidenceGain, alertPos, gameTime, effectiveStrength >= 17.0);
+                memory.addSoundConfidence(confidenceGain, destPos, gameTime, effectiveStrength >= 17.0);
             }
         }
 
-        // 8. Отправляем пакет шума и актуального статуса мобов игроку
         if (sourcePlayer != null) {
             int maxAlert = computeMaxMobAlertState(level, sourcePlayer);
             LAST_SENT_ALERT.put(sourcePlayer.getUUID(), maxAlert);
@@ -225,6 +260,61 @@ public final class SoundEmitter {
                     new NoiseHudPayload((float) effectiveStrength, muffledByRain, maxAlert)
             );
         }
+    }
+
+    /**
+     * Ищет ближайший сухой твёрдый блок берега в радиусе от точки шума на воде (предпочитая сторону моба).
+     */
+    public static BlockPos findNearestShorePos(ServerLevel level, BlockPos waterPos, Vec3 mobPos) {
+        Vec3 waterCenter = Vec3.atCenterOf(waterPos);
+        BlockPos best = null;
+        double bestScore = Double.MAX_VALUE;
+
+        for (int dx = -SHORE_SEARCH_RADIUS; dx <= SHORE_SEARCH_RADIUS; dx++) {
+            for (int dz = -SHORE_SEARCH_RADIUS; dz <= SHORE_SEARCH_RADIUS; dz++) {
+                if (dx * dx + dz * dz > SHORE_SEARCH_RADIUS * SHORE_SEARCH_RADIUS) {
+                    continue;
+                }
+                int x = waterPos.getX() + dx;
+                int z = waterPos.getZ() + dz;
+                if (!level.hasChunk(x >> 4, z >> 4)) {
+                    continue;
+                }
+
+                for (int dy = -2; dy <= 3; dy++) {
+                    int y = waterPos.getY() + dy;
+                    BlockPos candidate = new BlockPos(x, y, z);
+                    if (isValidDryShore(level, candidate)) {
+                        Vec3 cPos = Vec3.atBottomCenterOf(candidate);
+                        double score = cPos.distanceTo(waterCenter) + cPos.distanceTo(mobPos) * 0.45;
+                        if (score < bestScore) {
+                            bestScore = score;
+                            best = candidate;
+                        }
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private static boolean isValidDryShore(ServerLevel level, BlockPos pos) {
+        BlockPos below = pos.below();
+        BlockPos above = pos.above();
+
+        BlockState ground = level.getBlockState(below);
+        if (ground.isAir()
+                || level.getFluidState(below).is(FluidTags.WATER)
+                || ground.getCollisionShape(level, below).isEmpty()) {
+            return false;
+        }
+
+        if (!level.getFluidState(pos).isEmpty() || !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) {
+            return false;
+        }
+
+        return level.getFluidState(above).isEmpty()
+                && level.getBlockState(above).getCollisionShape(level, above).isEmpty();
     }
 
     public static int computeMaxMobAlertState(ServerLevel level, ServerPlayer player) {
@@ -301,7 +391,10 @@ public final class SoundEmitter {
     }
 
     private static void cleanupCooldownCaches(long gameTime) {
-        if (COOLDOWN_CACHE.size() < 64 && WORLD_POS_COOLDOWN.size() < 64 && (gameTime - lastCleanupTick) < 100L) {
+        if (COOLDOWN_CACHE.size() < 64
+                && WORLD_POS_COOLDOWN.size() < 64
+                && NEUTRAL_COOLDOWN_CACHE.size() < 64
+                && (gameTime - lastCleanupTick) < 100L) {
             return;
         }
         lastCleanupTick = gameTime;

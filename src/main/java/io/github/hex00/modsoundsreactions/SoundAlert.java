@@ -5,14 +5,26 @@ import net.minecraft.core.BlockPos;
 /**
  * Данные о звуковом событии в памяти моба.
  *
- * @param pos        координата источника звука
- * @param strength   сила звука
- * @param timestamp  игровой тик (level.getGameTime())
- * @param borderline true, если звук услышан на дальней границе слышимости (75-100% R_final)
+ * @param pos            координата цели навигации (для берега — сухой блок берега)
+ * @param actualSoundPos реальная точка источника звука (для взгляда в воду / бегства от эпицентра)
+ * @param strength       сила звука
+ * @param timestamp      игровой тик
+ * @param borderline     услышан ли звук на дальней границе слышимости
+ * @param hazard         true, если это опасный близкий взрыв/молния (вызывает FLEE)
  */
-public record SoundAlert(BlockPos pos, double strength, long timestamp, boolean borderline) {
-
+public record SoundAlert(
+        BlockPos pos,
+        BlockPos actualSoundPos,
+        double strength,
+        long timestamp,
+        boolean borderline,
+        boolean hazard
+) {
     public SoundAlert(BlockPos pos, double strength, long timestamp) {
-        this(pos, strength, timestamp, false);
+        this(pos, pos, strength, timestamp, false, false);
+    }
+
+    public SoundAlert(BlockPos pos, double strength, long timestamp, boolean borderline) {
+        this(pos, pos, strength, timestamp, borderline, false);
     }
 }

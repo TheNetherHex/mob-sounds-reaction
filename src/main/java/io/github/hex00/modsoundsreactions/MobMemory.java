@@ -3,11 +3,9 @@ package io.github.hex00.modsoundsreactions;
 import net.minecraft.core.BlockPos;
 
 /**
- * Долговременная память моба об игроке: уверенность (0..100), последняя видимая/слышимая позиция и таймер охоты.
+ * Долговременная память моба об игроке: уверенность (0..100), последняя позиция и таймер охоты.
  */
 public final class MobMemory {
-
-    public static final int MAX_MEMORY_TICKS = 260; // 13 секунд
 
     private float confidence;
     private BlockPos lastKnownPos;
@@ -17,8 +15,12 @@ public final class MobMemory {
     public MobMemory(float confidence, BlockPos lastKnownPos, int memoryTicks, long lastNoiseTick) {
         this.confidence = Math.clamp(confidence, 0.0F, 100.0F);
         this.lastKnownPos = lastKnownPos;
-        this.memoryTicks = Math.clamp(memoryTicks, 0, MAX_MEMORY_TICKS);
+        this.memoryTicks = Math.clamp(memoryTicks, 0, getMaxMemoryTicks());
         this.lastNoiseTick = lastNoiseTick;
+    }
+
+    public static int getMaxMemoryTicks() {
+        return Math.max(60, ModConfig.get().mobMemorySeconds * 20);
     }
 
     public float getConfidence() {
@@ -37,25 +39,21 @@ public final class MobMemory {
         return this.lastNoiseTick;
     }
 
-    /**
-     * Моб видит игрока глазами — мгновенная максимальная уверенность и обновление последней позиции.
-     */
     public void recordSighting(BlockPos playerPos, long gameTime) {
         this.confidence = 100.0F;
         this.lastKnownPos = playerPos.immutable();
-        this.memoryTicks = MAX_MEMORY_TICKS;
+        this.memoryTicks = getMaxMemoryTicks();
         this.lastNoiseTick = gameTime;
     }
 
-    /**
-     * Добавляет уверенность от услышанного звука (суммируется до 100).
-     */
     public void addSoundConfidence(float delta, BlockPos soundPos, long gameTime, boolean setHuntMemory) {
         this.confidence = Math.min(100.0F, this.confidence + delta);
         this.lastKnownPos = soundPos.immutable();
         this.lastNoiseTick = gameTime;
         if (setHuntMemory) {
-            this.memoryTicks = Math.max(this.memoryTicks, 180);
+            int maxTicks = getMaxMemoryTicks();
+            int soundHuntTicks = Math.min(maxTicks, Math.round(maxTicks * 0.7F));
+            this.memoryTicks = Math.max(this.memoryTicks, soundHuntTicks);
         }
     }
 

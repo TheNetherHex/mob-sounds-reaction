@@ -5,8 +5,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.util.DefaultRandomPos;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
@@ -22,13 +24,14 @@ import java.util.List;
 public class InvestigateSoundGoal extends Goal {
 
     public enum State {
-        CALM_GLANCE, // Спокойный взгляд на звук для нейтральных мобов (1–1.5 сек на месте)
-        ALERT,
-        INVESTIGATE,
-        RUSH,
-        HUNT,
-        SEARCH,
-        BLOCKED
+        CALM_GLANCE, // Используется в NeutralGlanceGoal (для частиц в SoundDebug)
+        ALERT,       // Насторожился (тихий звук / граница)
+        INVESTIGATE, // Проверка (9-16)
+        RUSH,        // Тревога (17+)
+        HUNT,        // Охота на lastKnownPos после потери визуального контакта
+        SEARCH,      // Осмотр и прочёсывание места
+        BLOCKED,     // Упёрся в преграду (реакции скелета, крипера, зомби)
+        FLEE         // Бегство от близкого взрыва / молнии (3–4 сек)
     }
 
     private enum BarrierAction {
@@ -42,9 +45,8 @@ public class InvestigateSoundGoal extends Goal {
     private static final int MAX_TRAVEL_TICKS = 200;
     private static final int SEARCH_INVESTIGATE_TICKS = 70;
     private static final int SEARCH_RUSH_TICKS = 100;
-    private static final int SEARCH_HUNT_TICKS = 180; // 9 секунд активного поиска
     private static final int BLOCKED_DEFAULT_TICKS = 30;
-    private static final int BLOCKED_SKELETON_TICKS = 90; // 4.5 сек натянутый лук
+    private static final int BLOCKED_SKELETON_TICKS = 90;
     private static final int BLOCKED_ZOMBIE_TICKS = 100;
     private static final int BLOCKED_CREEPER_TICKS = 40;
     private static final int STUCK_THRESHOLD_TICKS = 30;
@@ -60,8 +62,8 @@ public class InvestigateSoundGoal extends Goal {
     private BarrierAction barrierAction = BarrierAction.NONE;
     private SoundAlert currentAlert;
     private BlockPos huntTargetPos;
+    private BlockPos lookTargetPos;
     private BlockPos barrierBlockPos;
-    private Vec3 calmGlanceTarget;
 
     private long lastUpdateTick;
     private long lastAmbientSoundTick = -100L;
@@ -87,10 +89,17 @@ public class InvestigateSoundGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        if (this.monster.getTarget() != null || SoundRules.isCurrentlyNeutral(this.monster)) {
+        if (this.monster.getTarget() != null) {
             return false;
         }
-        return this.monster.getAttached(MobSoundsReaction.SOUND_TARGET) != null || hasActiveHuntMemory();
+        SoundAlert alert = this.monster.getAttached(MobSoundsReaction.SOUND_TARGET);
+        if (alert != null && alert.hazard()) {
+            return true;
+        }
+        if (SoundRules.isCurrentlyNeutral(this.monster)) {
+            return false;
+        }
+        return alert != null || hasActiveHuntMemory();
     }
 
     @Override
@@ -101,18 +110,18 @@ public class InvestigateSoundGoal extends Goal {
         this.barrierAction = BarrierAction.NONE;
         this.creeperIgnited = false;
         this.barrierBlockPos = null;
-        this.calmGlanceTarget = null;
+        this.lookTargetPos = null;
 
         this.currentAlert = this.monster.getAttached(MobSoundsReaction.SOUND_TARGET);
         if (this.currentAlert != null) {
             this.lastUpdateTick = this.currentAlert.timestamp();
             this.huntTargetPos = this.currentAlert.pos();
+            this.lookTargetPos = this.currentAlert.actualSoundPos();
 
-            if (SoundRules.isCurrentlyNeutral(this.monster)) {
-                enterCalmGlance(this.currentAlert);
+            if (this.currentAlert.hazard()) {
+                enterFlee(this.currentAlert);
                 return;
             }
-
             if (this.currentAlert.strength() >= LOUD_SOUND_THRESHOLD) {
                 enterRush(this.currentAlert);
             } else if (this.currentAlert.strength() <= QUIET_SOUND_THRESHOLD || this.currentAlert.borderline()) {
@@ -135,7 +144,10 @@ public class InvestigateSoundGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
-        if (this.monster.getTarget() != null || SoundRules.isCurrentlyNeutral(this.monster)) {
+        if (this.monster.getTarget() != null) {
+            return false;
+        }
+        if (this.state != State.FLEE && SoundRules.isCurrentlyNeutral(this.monster)) {
             return false;
         }
         return !this.finished;
@@ -155,46 +167,12 @@ public class InvestigateSoundGoal extends Goal {
         handleIncomingAlert();
 
         switch (this.state) {
-            case CALM_GLANCE -> tickCalmGlance();
+            case FLEE -> tickFlee();
             case ALERT -> tickAlert();
             case INVESTIGATE, RUSH, HUNT -> tickMove();
             case SEARCH -> tickSearch();
             case BLOCKED -> tickBlocked();
-        }
-    }
-
-    private void enterCalmGlance(SoundAlert alert) {
-        this.state = State.CALM_GLANCE;
-        this.currentAlert = alert;
-        this.huntTargetPos = alert.pos();
-        this.stateTicks = 25; // 1.25 сек спокойного взгляда
-
-        // Иногда лениво поглядывает на ближайшего игрока (до 8 блоков), иначе — в точку звука
-        Vec3 target = Vec3.atCenterOf(alert.pos());
-        if (this.monster.getRandom().nextInt(4) == 0 && this.monster.level() instanceof ServerLevel serverLevel) {
-            var nearest = serverLevel.getNearestPlayer(this.monster, 8.0);
-            if (nearest != null && !nearest.isSpectator()) {
-                target = nearest.getEyePosition();
-            }
-        }
-        this.calmGlanceTarget = target;
-
-        if (this.monster.level() instanceof ServerLevel serverLevel) {
-            SoundDebug.onStateChange(serverLevel, this.monster, State.CALM_GLANCE, alert.pos());
-        }
-    }
-
-    private void tickCalmGlance() {
-        if (!SoundRules.isCurrentlyNeutral(this.monster)) {
-            // Если моба только что разозлили — выходим из спокойного состояния
-            this.finished = true;
-            return;
-        }
-        Vec3 target = this.calmGlanceTarget != null ? this.calmGlanceTarget : Vec3.atCenterOf(getActiveTargetPos());
-        this.monster.getLookControl().setLookAt(target.x, target.y, target.z);
-        this.stateTicks--;
-        if (this.stateTicks <= 0) {
-            this.finished = true;
+            case CALM_GLANCE -> this.finished = true;
         }
     }
 
@@ -217,11 +195,10 @@ public class InvestigateSoundGoal extends Goal {
         this.monster.getNavigation().stop();
         this.currentAlert = null;
         this.huntTargetPos = null;
+        this.lookTargetPos = null;
         this.barrierAction = BarrierAction.NONE;
         this.finished = false;
     }
-
-
 
     private boolean hasActiveHuntMemory() {
         MobMemory memory = this.monster.getAttached(MobSoundsReaction.MOB_MEMORY);
@@ -235,23 +212,49 @@ public class InvestigateSoundGoal extends Goal {
         return this.currentAlert != null ? this.currentAlert.pos() : this.monster.blockPosition();
     }
 
+    private BlockPos getActiveLookPos() {
+        if (this.lookTargetPos != null) {
+            return this.lookTargetPos;
+        }
+        if (this.currentAlert != null && this.currentAlert.actualSoundPos() != null) {
+            return this.currentAlert.actualSoundPos();
+        }
+        return getActiveTargetPos();
+    }
+
     // --- Обработка новых звуков во время активной реакции ---
 
     private void handleIncomingAlert() {
         SoundAlert latestAlert = this.monster.getAttached(MobSoundsReaction.SOUND_TARGET);
-        if (SoundRules.isCurrentlyNeutral(this.monster)) {
-            this.lastUpdateTick = latestAlert.timestamp();
-            enterCalmGlance(latestAlert);
+        if (latestAlert == null || latestAlert.equals(this.currentAlert)) {
             return;
         }
 
-        if (latestAlert == null || latestAlert.equals(this.currentAlert)) {
+        // Опасный взрыв/молния перебивают любое текущее состояние
+        if (latestAlert.hazard()) {
+            this.lastUpdateTick = latestAlert.timestamp();
+            this.huntTargetPos = latestAlert.pos();
+            this.lookTargetPos = latestAlert.actualSoundPos();
+            enterFlee(latestAlert);
+            return;
+        }
+
+        // Пока моб в панике убегает — обычные звуки его не отвлекают
+        if (this.state == State.FLEE) {
+            if (this.currentAlert != null) {
+                this.monster.setAttached(MobSoundsReaction.SOUND_TARGET, this.currentAlert);
+            }
+            return;
+        }
+
+        if (SoundRules.isCurrentlyNeutral(this.monster)) {
             return;
         }
 
         if (this.state == State.ALERT || this.state == State.HUNT) {
             this.lastUpdateTick = latestAlert.timestamp();
             this.huntTargetPos = latestAlert.pos();
+            this.lookTargetPos = latestAlert.actualSoundPos();
             if (latestAlert.strength() >= LOUD_SOUND_THRESHOLD) {
                 enterRush(latestAlert);
             } else {
@@ -267,6 +270,7 @@ public class InvestigateSoundGoal extends Goal {
         if (isStrongerOrEqual || isCooldownExpired) {
             this.lastUpdateTick = latestAlert.timestamp();
             this.huntTargetPos = latestAlert.pos();
+            this.lookTargetPos = latestAlert.actualSoundPos();
             if (latestAlert.strength() >= LOUD_SOUND_THRESHOLD) {
                 enterRush(latestAlert);
             } else {
@@ -275,22 +279,40 @@ public class InvestigateSoundGoal extends Goal {
         } else if (this.currentAlert != null) {
             this.monster.setAttached(MobSoundsReaction.SOUND_TARGET, this.currentAlert);
         }
-
     }
 
     // --- Переходы между состояниями ---
+
+    private void enterFlee(SoundAlert alert) {
+        this.state = State.FLEE;
+        this.currentAlert = alert;
+        this.huntTargetPos = alert.pos();
+        this.lookTargetPos = alert.actualSoundPos();
+        this.cameFromRush = false;
+        this.cameFromHunt = false;
+        this.stateTicks = 60 + this.monster.getRandom().nextInt(21); // 3–4 секунды
+        this.monster.setAttached(MobSoundsReaction.MOB_ALERT_STATE, 2);
+
+        moveAwayFromHazard(Vec3.atCenterOf(alert.actualSoundPos()));
+        tryPlayAmbientSound();
+
+        if (this.monster.level() instanceof ServerLevel serverLevel) {
+            SoundDebug.onStateChange(serverLevel, this.monster, State.FLEE, alert.actualSoundPos());
+        }
+    }
 
     private void enterAlert(SoundAlert alert) {
         this.state = State.ALERT;
         this.currentAlert = alert;
         this.huntTargetPos = alert.pos();
+        this.lookTargetPos = alert.actualSoundPos();
         this.stateTicks = ALERT_DURATION_TICKS;
         this.monster.getNavigation().stop();
         this.monster.setAttached(MobSoundsReaction.MOB_ALERT_STATE, 1);
         tryPlayAmbientSound();
 
         if (this.monster.level() instanceof ServerLevel serverLevel) {
-            SoundDebug.onStateChange(serverLevel, this.monster, State.ALERT, alert.pos());
+            SoundDebug.onStateChange(serverLevel, this.monster, State.ALERT, alert.actualSoundPos());
         }
     }
 
@@ -298,6 +320,7 @@ public class InvestigateSoundGoal extends Goal {
         this.state = State.INVESTIGATE;
         this.currentAlert = alert;
         this.huntTargetPos = alert.pos();
+        this.lookTargetPos = alert.actualSoundPos();
         this.cameFromRush = false;
         this.cameFromHunt = false;
         this.stateTicks = MAX_TRAVEL_TICKS;
@@ -310,7 +333,7 @@ public class InvestigateSoundGoal extends Goal {
         tryPlayAmbientSound();
 
         if (this.monster.level() instanceof ServerLevel serverLevel) {
-            SoundDebug.onStateChange(serverLevel, this.monster, State.INVESTIGATE, pos);
+            SoundDebug.onStateChange(serverLevel, this.monster, State.INVESTIGATE, alert.actualSoundPos());
         }
     }
 
@@ -318,6 +341,7 @@ public class InvestigateSoundGoal extends Goal {
         this.state = State.RUSH;
         this.currentAlert = alert;
         this.huntTargetPos = alert.pos();
+        this.lookTargetPos = alert.actualSoundPos();
         this.cameFromRush = true;
         this.stateTicks = MAX_TRAVEL_TICKS;
         this.stuckTicks = 0;
@@ -330,14 +354,14 @@ public class InvestigateSoundGoal extends Goal {
         alertNearbyMonsters(alert);
 
         if (this.monster.level() instanceof ServerLevel serverLevel) {
-            SoundDebug.onStateChange(serverLevel, this.monster, State.RUSH, pos);
+            SoundDebug.onStateChange(serverLevel, this.monster, State.RUSH, alert.actualSoundPos());
         }
     }
 
     private void enterHunt(BlockPos lastKnownPos) {
         this.state = State.HUNT;
         this.currentAlert = null;
-        this.huntTargetPos = lastKnownPos;
+        this.lookTargetPos = lastKnownPos;
         this.cameFromHunt = true;
         this.cameFromRush = false;
         this.stateTicks = MAX_TRAVEL_TICKS;
@@ -345,7 +369,21 @@ public class InvestigateSoundGoal extends Goal {
         this.lastCheckPos = this.monster.position();
         this.monster.setAttached(MobSoundsReaction.MOB_ALERT_STATE, 2);
 
-        this.monster.getNavigation().moveTo(lastKnownPos.getX() + 0.5, lastKnownPos.getY(), lastKnownPos.getZ() + 0.5, 1.3);
+        BlockPos navPos = lastKnownPos;
+        if (!SoundRules.isAquaticMonster(this.monster) && this.monster.level() instanceof ServerLevel serverLevel) {
+            boolean inWater = serverLevel.getFluidState(lastKnownPos).is(FluidTags.WATER)
+                    || (serverLevel.getBlockState(lastKnownPos).isAir()
+                    && serverLevel.getFluidState(lastKnownPos.below()).is(FluidTags.WATER));
+            if (inWater) {
+                BlockPos shore = SoundEmitter.findNearestShorePos(serverLevel, lastKnownPos, this.monster.position());
+                if (shore != null) {
+                    navPos = shore;
+                }
+            }
+        }
+        this.huntTargetPos = navPos;
+
+        this.monster.getNavigation().moveTo(navPos.getX() + 0.5, navPos.getY(), navPos.getZ() + 0.5, 1.3);
         tryPlayAmbientSound();
 
         if (this.monster.level() instanceof ServerLevel serverLevel) {
@@ -357,8 +395,8 @@ public class InvestigateSoundGoal extends Goal {
         this.state = State.SEARCH;
         if (this.cameFromHunt) {
             MobMemory mem = this.monster.getAttached(MobSoundsReaction.MOB_MEMORY);
-            int memLeft = mem != null ? mem.getMemoryTicks() : SEARCH_HUNT_TICKS;
-            this.stateTicks = Math.max(160, Math.min(200, memLeft));
+            int memLeft = mem != null ? mem.getMemoryTicks() : MobMemory.getMaxMemoryTicks();
+            this.stateTicks = Math.max(60, memLeft);
         } else {
             this.stateTicks = this.cameFromRush ? SEARCH_RUSH_TICKS : SEARCH_INVESTIGATE_TICKS;
         }
@@ -370,7 +408,7 @@ public class InvestigateSoundGoal extends Goal {
         updateSearchLookTarget();
 
         if (this.monster.level() instanceof ServerLevel serverLevel) {
-            SoundDebug.onStateChange(serverLevel, this.monster, State.SEARCH, getActiveTargetPos());
+            SoundDebug.onStateChange(serverLevel, this.monster, State.SEARCH, getActiveLookPos());
         }
     }
 
@@ -386,11 +424,11 @@ public class InvestigateSoundGoal extends Goal {
         setupBarrierReaction();
 
         if (this.monster.level() instanceof ServerLevel serverLevel) {
-            SoundDebug.onStateChange(serverLevel, this.monster, State.BLOCKED, getActiveTargetPos());
+            SoundDebug.onStateChange(serverLevel, this.monster, State.BLOCKED, getActiveLookPos());
         }
     }
 
-    // --- Особые реакции за тонкой стеной/дверью (confidence >= 75) ---
+    // --- Особые реакции за тонкой стеной/дверью ---
 
     private void setupBarrierReaction() {
         if (!(this.monster.level() instanceof ServerLevel serverLevel)) {
@@ -398,6 +436,7 @@ public class InvestigateSoundGoal extends Goal {
             return;
         }
 
+        ModConfig cfg = ModConfig.get();
         MobMemory memory = this.monster.getAttached(MobSoundsReaction.MOB_MEMORY);
         float confidence = memory != null ? memory.getConfidence() : 0.0F;
         BlockPos targetPos = (memory != null && memory.getLastKnownPos() != null)
@@ -424,7 +463,7 @@ public class InvestigateSoundGoal extends Goal {
 
         this.barrierBlockPos = wallScan.firstWallPos;
 
-        if (this.monster instanceof AbstractSkeleton skeleton) {
+        if (this.monster instanceof AbstractSkeleton skeleton && cfg.enableSkeletonAmbush) {
             InteractionHand bowHand = (skeleton.getOffhandItem().getItem() instanceof BowItem
                     && !(skeleton.getMainHandItem().getItem() instanceof BowItem))
                     ? InteractionHand.OFF_HAND
@@ -435,7 +474,7 @@ public class InvestigateSoundGoal extends Goal {
                 this.stateTicks = BLOCKED_SKELETON_TICKS;
                 return;
             }
-        } else if (this.monster instanceof Creeper) {
+        } else if (this.monster instanceof Creeper && cfg.enableCreeperWallBreach) {
             if (confidence >= 85.0F) {
                 this.barrierAction = BarrierAction.CREEPER_BREACH;
                 this.stateTicks = BLOCKED_CREEPER_TICKS;
@@ -447,7 +486,7 @@ public class InvestigateSoundGoal extends Goal {
                 );
                 return;
             }
-        } else if (this.monster instanceof Zombie) {
+        } else if (this.monster instanceof Zombie && cfg.enableZombieWallKnock) {
             this.barrierAction = BarrierAction.ZOMBIE_POUND;
             this.stateTicks = BLOCKED_ZOMBIE_TICKS;
             return;
@@ -498,8 +537,36 @@ public class InvestigateSoundGoal extends Goal {
 
     // --- Тики состояний ---
 
+    private void tickFlee() {
+        if (this.monster.getNavigation().isDone() && this.stateTicks > 15 && this.currentAlert != null) {
+            moveAwayFromHazard(Vec3.atCenterOf(this.currentAlert.actualSoundPos()));
+        }
+        this.stateTicks--;
+        if (this.stateTicks <= 0) {
+            this.finished = true;
+        }
+    }
+
+    private void moveAwayFromHazard(Vec3 hazardVec) {
+        Vec3 fleePos = DefaultRandomPos.getPosAway(this.monster, 12, 5, hazardVec);
+        if (fleePos == null) {
+            Vec3 away = this.monster.position().subtract(hazardVec);
+            double horizLen = Math.hypot(away.x, away.z);
+            if (horizLen > 1e-4) {
+                fleePos = new Vec3(
+                        this.monster.getX() + (away.x / horizLen) * 8.0,
+                        this.monster.getY(),
+                        this.monster.getZ() + (away.z / horizLen) * 8.0
+                );
+            }
+        }
+        if (fleePos != null) {
+            this.monster.getNavigation().moveTo(fleePos.x, fleePos.y, fleePos.z, 1.4);
+        }
+    }
+
     private void tickAlert() {
-        BlockPos pos = getActiveTargetPos();
+        BlockPos pos = getActiveLookPos();
         this.monster.getLookControl().setLookAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
         this.stateTicks--;
         if (this.stateTicks <= 0) {
@@ -586,7 +653,7 @@ public class InvestigateSoundGoal extends Goal {
     }
 
     private void tickBlocked() {
-        BlockPos lookPos = this.barrierBlockPos != null ? this.barrierBlockPos : getActiveTargetPos();
+        BlockPos lookPos = this.barrierBlockPos != null ? this.barrierBlockPos : getActiveLookPos();
         this.monster.getLookControl().setLookAt(lookPos.getX() + 0.5, lookPos.getY() + 0.5, lookPos.getZ() + 0.5);
 
         if (this.monster.level() instanceof ServerLevel serverLevel) {
@@ -624,7 +691,7 @@ public class InvestigateSoundGoal extends Goal {
                     }
                 }
                 case SKELETON_AIM, NONE -> {
-                    // Скелет держит натянутый лук нацеленным на стену/дверь
+                    // Скелет держит натянутый лук нацеленным на преграду
                 }
             }
         }
@@ -641,7 +708,7 @@ public class InvestigateSoundGoal extends Goal {
     // --- Вспомогательные методы ---
 
     private void updateSearchLookTarget() {
-        BlockPos pos = getActiveTargetPos();
+        BlockPos pos = getActiveLookPos();
         double dx = (pos.getX() + 0.5) - this.monster.getX();
         double dz = (pos.getZ() + 0.5) - this.monster.getZ();
         double baseYawRad = (dx * dx + dz * dz) > 1e-4
@@ -659,6 +726,9 @@ public class InvestigateSoundGoal extends Goal {
     }
 
     private void tryPlayAmbientSound() {
+        if (!ModConfig.get().enableMobAmbientReaction) {
+            return;
+        }
         long gameTime = this.monster.level().getGameTime();
         if ((gameTime - this.lastAmbientSoundTick) >= AMBIENT_COOLDOWN_TICKS) {
             this.lastAmbientSoundTick = gameTime;
@@ -674,9 +744,9 @@ public class InvestigateSoundGoal extends Goal {
         AABB box = this.monster.getBoundingBox().inflate(NEIGHBOR_ALERT_RADIUS);
         List<Monster> neighbors = serverLevel.getEntitiesOfClass(Monster.class, box);
 
-        SoundAlert neighborAlert = new SoundAlert(alert.pos(), QUIET_SOUND_THRESHOLD, gameTime, true);
+        SoundAlert neighborAlert = new SoundAlert(alert.pos(), alert.actualSoundPos(), QUIET_SOUND_THRESHOLD, gameTime, true, false);
         for (Monster neighbor : neighbors) {
-            if (neighbor == this.monster || neighbor.getTarget() != null) {
+            if (neighbor == this.monster || neighbor.getTarget() != null || SoundRules.isCurrentlyNeutral(neighbor)) {
                 continue;
             }
             if (neighbor.getAttached(MobSoundsReaction.SOUND_TARGET) != null) {
@@ -692,7 +762,7 @@ public class InvestigateSoundGoal extends Goal {
         List<Monster> neighbors = level.getEntitiesOfClass(Monster.class, box);
 
         for (Monster neighbor : neighbors) {
-            if (neighbor == this.monster || neighbor.getTarget() != null) {
+            if (neighbor == this.monster || neighbor.getTarget() != null || SoundRules.isCurrentlyNeutral(neighbor)) {
                 continue;
             }
             MobMemory mem = neighbor.getAttached(MobSoundsReaction.MOB_MEMORY);
@@ -702,7 +772,7 @@ public class InvestigateSoundGoal extends Goal {
                 mem.addSoundConfidence(20.0F, targetPos, gameTime, true);
             }
             if (neighbor.getAttached(MobSoundsReaction.SOUND_TARGET) == null) {
-                neighbor.setAttached(MobSoundsReaction.SOUND_TARGET, new SoundAlert(targetPos, 12.0, gameTime, false));
+                neighbor.setAttached(MobSoundsReaction.SOUND_TARGET, new SoundAlert(targetPos, targetPos, 12.0, gameTime, false, false));
             }
         }
     }

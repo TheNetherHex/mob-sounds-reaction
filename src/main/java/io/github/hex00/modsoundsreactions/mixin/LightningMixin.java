@@ -23,7 +23,7 @@ public abstract class LightningMixin {
         LightningBolt bolt = (LightningBolt) (Object) this;
         if (!bolt.level().isClientSide() && bolt.level() instanceof ServerLevel serverLevel) {
             this.soundEmitted = true;
-            SoundEmitter.emitSound(serverLevel, bolt.position(), 35.0, null, false, true);
+            SoundEmitter.emitSound(serverLevel, bolt.position(), 35.0, null, false, true, true);
         }
     }
 }

@@ -130,11 +130,14 @@ public final class SoundDebug {
             case RUSH -> ParticleTypes.FLAME;
             case HUNT -> ParticleTypes.SOUL_FIRE_FLAME;
             case SEARCH -> ParticleTypes.CLOUD;
+            case FLEE -> ParticleTypes.LARGE_SMOKE;
         };
 
         int count = (state == InvestigateSoundGoal.State.INVESTIGATE || state == InvestigateSoundGoal.State.CALM_GLANCE)
                 ? 1
-                : (state == InvestigateSoundGoal.State.RUSH || state == InvestigateSoundGoal.State.HUNT ? 6 : 4);
+                : (state == InvestigateSoundGoal.State.RUSH
+                || state == InvestigateSoundGoal.State.HUNT
+                || state == InvestigateSoundGoal.State.FLEE ? 6 : 4);
         double speed = state == InvestigateSoundGoal.State.INVESTIGATE ? 1.0 : 0.02;
         sendParticlesToViewers(level, particle, monster.getX(), y, monster.getZ(), count, 0.2, 0.1, 0.2, speed);
     }
@@ -180,7 +183,8 @@ public final class SoundDebug {
             double dist,
             double chance,
             boolean heard,
-            boolean borderline
+            boolean borderline,
+            boolean isFlee
     ) {
         if (DEBUG_ENABLED_PLAYERS.isEmpty()) {
             return;
@@ -193,7 +197,10 @@ public final class SoundDebug {
         String resultKey;
         ChatFormatting resultColor;
 
-        if (!heard) {
+        if (isFlee) {
+            resultKey = "message.mob-sounds-reaction.debug.result.flee";
+            resultColor = ChatFormatting.LIGHT_PURPLE;
+        } else if (!heard) {
             resultKey = "message.mob-sounds-reaction.debug.result.imagined";
             resultColor = ChatFormatting.YELLOW;
         } else if (rawStrength >= 17.0) {

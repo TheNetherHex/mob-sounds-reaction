@@ -21,9 +21,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.monster.spider.Spider;
+import net.minecraft.world.entity.monster.Guardian;
+import net.minecraft.world.entity.monster.zombie.Drowned;
 
 /**
  * Таблица материалов, поглощение стенами, модификатор брони и расчёт базовой силы шума (S_raw).
@@ -52,6 +53,10 @@ public final class SoundRules {
     };
 
     private SoundRules() {
+    }
+
+    public static boolean isAquaticMonster(Mob mob) {
+        return mob instanceof Drowned || mob instanceof Guardian;
     }
 
     public static double getBaseSound(BlockState state) {

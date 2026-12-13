@@ -34,8 +34,10 @@ public abstract class GameEventMixin {
 
         // 1. Взрывы: AbstractWindCharge = 20.0, ТНТ / крипер / кристаллы = 40.0
         if (gameEvent.is(GameEvent.EXPLODE)) {
-            double strength = (context.sourceEntity() instanceof AbstractWindCharge) ? 20.0 : 40.0;
-            SoundEmitter.emitSound(serverLevel, position, strength);
+            boolean isWindCharge = context.sourceEntity() instanceof AbstractWindCharge;
+            double strength = isWindCharge ? 20.0 : 40.0;
+            boolean isHazard = !isWindCharge;
+            SoundEmitter.emitSound(serverLevel, position, strength, null, false, false, isHazard);
             return;
         }
 
