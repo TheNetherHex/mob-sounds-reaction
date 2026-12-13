@@ -11,7 +11,7 @@
 		"homepage": "https://modrinth.com/user/hex00",
 		"sources": "https://github.com/TheNetherHex/mob-sounds-reaction"
 	},
-	"license": "CC0-1.0",
+	"license": "MIT",
 	"icon": "assets/mob-sounds-reaction/icon.png",
 	"environment": "*",
 	"entrypoints": {
