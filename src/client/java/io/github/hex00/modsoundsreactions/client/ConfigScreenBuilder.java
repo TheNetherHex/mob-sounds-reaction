@@ -390,6 +390,41 @@ public final class ConfigScreenBuilder {
                 .setSaveConsumer(val -> cfg.enableZombieWallKnock = val)
                 .build());
 
+        // === 6. Голосовой чат (Simple Voice Chat) ===
+        ConfigCategory voiceChat = builder.getOrCreateCategory(
+                Component.translatable("config.mob-sounds-reaction.category.voice_chat")
+        );
+
+        voiceChat.addEntry(eb.startBooleanToggle(
+                        Component.translatable("config.mob-sounds-reaction.option.enable_voice_chat"),
+                        cfg.enableVoiceChat
+                )
+                .setDefaultValue(defaults.enableVoiceChat)
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.enable_voice_chat.tooltip"))
+                .setSaveConsumer(val -> cfg.enableVoiceChat = val)
+                .build());
+
+        voiceChat.addEntry(eb.startIntSlider(
+                        Component.translatable("config.mob-sounds-reaction.option.voice_silence_threshold_db"),
+                        cfg.voiceSilenceThresholdDb,
+                        -70, -15
+                )
+                .setDefaultValue(defaults.voiceSilenceThresholdDb)
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.voice_silence_threshold_db.tooltip"))
+                .setSaveConsumer(val -> cfg.voiceSilenceThresholdDb = val)
+                .build());
+
+        voiceChat.addEntry(eb.startIntSlider(
+                        Component.translatable("config.mob-sounds-reaction.option.voice_noise_multiplier_percent"),
+                        cfg.voiceNoiseMultiplierPercent,
+                        50, 200
+                )
+                .setDefaultValue(defaults.voiceNoiseMultiplierPercent)
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.voice_noise_multiplier_percent.tooltip"))
+                .setSaveConsumer(val -> cfg.voiceNoiseMultiplierPercent = val)
+                .build());
+
         return builder.build();
+
     }
 }

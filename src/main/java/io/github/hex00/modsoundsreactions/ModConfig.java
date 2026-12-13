@@ -118,6 +118,11 @@ public final class ModConfig {
     public boolean enableCreeperWallBreach = true;
     public boolean enableZombieWallKnock = true;
 
+    // --- 6. Голосовой чат (Simple Voice Chat) ---
+    public boolean enableVoiceChat = true;
+    public int voiceSilenceThresholdDb = -48;
+    public int voiceNoiseMultiplierPercent = 100;
+
     public static ModConfig get() {
         if (instance == null) {
             load();
@@ -174,5 +179,8 @@ public final class ModConfig {
         this.backBlindSpotCloseDist = Math.clamp(this.backBlindSpotCloseDist, 0.5, 5.0);
         this.backstabMultiplier = Math.clamp(this.backstabMultiplier, 1.1F, 4.0F);
         this.mobMemorySeconds = Math.clamp(this.mobMemorySeconds, 3, 30);
+        this.mobMemorySeconds = Math.clamp(this.mobMemorySeconds, 3, 30);
+        this.voiceSilenceThresholdDb = Math.clamp(this.voiceSilenceThresholdDb, -70, -15);
+        this.voiceNoiseMultiplierPercent = Math.clamp(this.voiceNoiseMultiplierPercent, 50, 200);
     }
 }

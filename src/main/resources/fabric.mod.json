@@ -23,6 +23,9 @@
 		],
 		"modmenu": [
 			"io.github.hex00.modsoundsreactions.client.ModMenuIntegration"
+		],
+		"voicechat": [
+			"io.github.hex00.modsoundsreactions.compat.VoiceChatIntegration"
 		]
 	},
 	"mixins": [
@@ -36,6 +39,7 @@
 	},
 	"suggests": {
 		"modmenu": "*",
-		"cloth-config": "*"
+		"cloth-config": "*",
+		"voicechat": "*"
 	}
 }

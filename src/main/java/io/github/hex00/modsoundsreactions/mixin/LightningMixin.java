@@ -1,5 +1,6 @@
 package io.github.hex00.modsoundsreactions.mixin;
 
+import io.github.hex00.modsoundsreactions.ModConfig;
 import io.github.hex00.modsoundsreactions.SoundEmitter;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LightningBolt;
@@ -23,7 +24,9 @@ public abstract class LightningMixin {
         LightningBolt bolt = (LightningBolt) (Object) this;
         if (!bolt.level().isClientSide() && bolt.level() instanceof ServerLevel serverLevel) {
             this.soundEmitted = true;
-            SoundEmitter.emitSound(serverLevel, bolt.position(), 35.0, null, false, true, true);
+            if (ModConfig.get().enableLightningNoise) {
+                SoundEmitter.emitSound(serverLevel, bolt.position(), 35.0, null, false, true, true);
+            }
         }
     }
-}
+    }

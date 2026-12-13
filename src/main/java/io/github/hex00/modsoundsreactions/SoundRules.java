@@ -94,7 +94,7 @@ public final class SoundRules {
      * В 26.4 нет класса ArmorItem, поэтому проверяем через Items.* и путь в BuiltInRegistries.ITEM.
      */
     public static double getArmorNoiseMultiplier(ServerPlayer player) {
-        if (player == null) {
+        if (player == null || !ModConfig.get().enableArmorNoise) {
             return 1.0;
         }
 

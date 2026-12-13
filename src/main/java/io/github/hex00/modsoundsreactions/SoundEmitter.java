@@ -381,7 +381,7 @@ public final class SoundEmitter {
             }
 
             BlockState state = level.getBlockState(currentBlock);
-            remainingStrength -= SoundRules.getWallAbsorption(state);
+            remainingStrength -= SoundRules.getWallAbsorption(state) * ModConfig.get().wallAbsorptionMultiplier;
             if (remainingStrength <= 0.0) {
                 return 0.0;
             }

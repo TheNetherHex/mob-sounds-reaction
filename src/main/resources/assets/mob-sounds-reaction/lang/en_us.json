@@ -123,5 +123,15 @@
   "config.mob-sounds-reaction.option.enable_creeper_wall_breach": "Creeper Wall Breach",
   "config.mob-sounds-reaction.option.enable_creeper_wall_breach.tooltip": "At high confidence (85%+), Creepers can ignite to breach thin walls or doors.",
   "config.mob-sounds-reaction.option.enable_zombie_wall_knock": "Zombie Barrier Knocking",
-  "config.mob-sounds-reaction.option.enable_zombie_wall_knock.tooltip": "Zombies pound on doors or walls when confident you are behind them, alerting nearby mobs."
+  "config.mob-sounds-reaction.option.enable_zombie_wall_knock.tooltip": "Zombies pound on doors or walls when confident you are behind them, alerting nearby mobs.",
+
+  "message.mob-sounds-reaction.debug.voice": "[VOICE] %s dB -> %s noise",
+  "message.mob-sounds-reaction.debug.voice_whisper": "[VOICE Whisper] %s dB -> %s noise",
+  "config.mob-sounds-reaction.category.voice_chat": "Voice Chat",
+  "config.mob-sounds-reaction.option.enable_voice_chat": "Simple Voice Chat Integration",
+  "config.mob-sounds-reaction.option.enable_voice_chat.tooltip": "Allows monsters to hear your microphone through Simple Voice Chat.",
+  "config.mob-sounds-reaction.option.voice_silence_threshold_db": "Silence Threshold (dB)",
+  "config.mob-sounds-reaction.option.voice_silence_threshold_db.tooltip": "Microphone volume below this dB threshold is ignored (increase if keyboard/fan triggers mobs).",
+  "config.mob-sounds-reaction.option.voice_noise_multiplier_percent": "Voice Sensitivity (%)",
+  "config.mob-sounds-reaction.option.voice_noise_multiplier_percent.tooltip": "Scales the hearing radius of your voice from 50% to 200%."
 }

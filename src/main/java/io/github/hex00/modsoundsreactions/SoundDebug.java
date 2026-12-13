@@ -28,6 +28,7 @@ public final class SoundDebug {
     private static final long WALL_LOG_COOLDOWN_TICKS = 20L;
     private static final Map<UUID, Long> WALL_LOG_THROTTLE = new HashMap<>();
     private static final Set<UUID> DEBUG_ENABLED_PLAYERS = ConcurrentHashMap.newKeySet();
+    private static final Map<UUID, Long> VOICE_LOG_THROTTLE = new HashMap<>();
 
     private SoundDebug() {
     }
@@ -41,6 +42,30 @@ public final class SoundDebug {
         } else {
             DEBUG_ENABLED_PLAYERS.remove(playerId);
         }
+    }
+
+    public static void logVoice(ServerPlayer player, double db, double strength, boolean whispering) {
+        if (!isDebugFor(player)) {
+            return;
+        }
+        long gameTime = player.level().getGameTime();
+        Long last = VOICE_LOG_THROTTLE.get(player.getUUID());
+        if (last != null && (gameTime - last) < 20L) {
+            return;
+        }
+        VOICE_LOG_THROTTLE.put(player.getUUID(), gameTime);
+
+        String key = whispering
+                ? "message.mob-sounds-reaction.debug.voice_whisper"
+                : "message.mob-sounds-reaction.debug.voice";
+
+        player.sendSystemMessage(
+                Component.translatable(
+                        key,
+                        String.format(Locale.ROOT, "%.1f", db),
+                        String.format(Locale.ROOT, "%.1f", strength)
+                ).withStyle(ChatFormatting.AQUA)
+        );
     }
 
     public static boolean togglePlayerDebug(UUID playerId) {

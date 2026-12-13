@@ -1,5 +1,6 @@
 package io.github.hex00.modsoundsreactions.mixin;
 
+import io.github.hex00.modsoundsreactions.ModConfig;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -33,7 +34,10 @@ public abstract class TargetingConditionsMixin {
         if (!(attacker instanceof Monster monster) || !(target instanceof ServerPlayer player)) {
             return;
         }
-
+        ModConfig cfg = ModConfig.get();
+        if (!cfg.enableDirectionalVision) {
+            return;
+        }
         // Если моб уже в бою с этим игроком или только что получил от него урон — видит как обычно
         if (monster.getTarget() == player) {
             return;
@@ -46,8 +50,8 @@ public abstract class TargetingConditionsMixin {
         boolean isSneaking = player.isShiftKeyDown();
         double dist3D = monster.distanceTo(player);
 
-        // В упор моб замечает игрока даже за спиной (< 2.0 стоя, < 1.0 на Shift)
-        double closeRange = isSneaking ? 1.0 : 2.0;
+        double baseClose = cfg.backBlindSpotCloseDist;
+        double closeRange = isSneaking ? baseClose * 0.5 : baseClose;
         if (dist3D < closeRange) {
             return;
         }
