@@ -12,6 +12,8 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
 import net.minecraft.world.item.Items;
@@ -27,7 +29,9 @@ import java.util.Optional;
 @Mixin(LivingEntity.class)
 public abstract class BackstabMixin {
 
-    private static final double BACKSTAB_DOT_THRESHOLD = -0.25;
+    private static final double BACKSTAB_DOT_MOB = -0.25;
+    private static final double BACKSTAB_DOT_PLAYER = -0.40; // В PvP чуть более строгий угол строго за спину
+    private static final int COMBAT_COOLDOWN_TICKS = 160;   // 8 секунд после последнего урона
 
     @Unique
     private double pendingAttackerFallDistance = 0.0;
@@ -44,7 +48,6 @@ public abstract class BackstabMixin {
             return amount;
         }
 
-        // Сохраняем fallDistance ДО того, как MaceItem сбросит его (нужно даже если бэкстаб выключен)
         this.pendingAttackerFallDistance = player.fallDistance;
 
         ModConfig cfg = ModConfig.get();
@@ -52,22 +55,59 @@ public abstract class BackstabMixin {
             return amount;
         }
 
-        if (!((Object) this instanceof Monster monster)) {
-            return amount;
-        }
-        if (monster.getTarget() != null || monster.isInvulnerableTo(level, source)) {
+        // Только ближний бой (без выстрелов из лука/арбалета/трезубца на расстоянии)
+        if (source.getDirectEntity() != player) {
             return amount;
         }
 
-        boolean isMaceSmash = source.getDirectEntity() == player
-                && player.getMainHandItem().is(Items.MACE)
-                && this.pendingAttackerFallDistance > 1.5;
+        LivingEntity victim = (LivingEntity) (Object) this;
+        if (victim == player || victim.isInvulnerableTo(level, source)) {
+            return amount;
+        }
+
+        boolean isMaceSmash = player.getMainHandItem().is(Items.MACE) && this.pendingAttackerFallDistance > 1.5;
         if (isMaceSmash) {
             return amount;
         }
 
-        double dx = player.getX() - monster.getX();
-        double dz = player.getZ() - monster.getZ();
+        double dotThreshold;
+        if (victim instanceof Monster monster) {
+            if (monster.getTarget() != null || (monster instanceof NeutralMob neutral && neutral.isAngry())) {
+                return amount;
+            }
+            if ((monster.tickCount - monster.getLastHurtByMobTimestamp()) <= COMBAT_COOLDOWN_TICKS) {
+                return amount;
+            }
+            dotThreshold = BACKSTAB_DOT_MOB;
+        } else if (victim instanceof Mob passiveMob) {
+            if (!cfg.enableBackstabPassiveMobs) {
+                return amount;
+            }
+            if (passiveMob.getTarget() != null || (passiveMob instanceof NeutralMob neutral && neutral.isAngry())) {
+                return amount;
+            }
+            // Защита от бесконечных критов по убегающей корове
+            if ((passiveMob.tickCount - passiveMob.getLastHurtByMobTimestamp()) <= COMBAT_COOLDOWN_TICKS) {
+                return amount;
+            }
+            dotThreshold = BACKSTAB_DOT_MOB;
+        } else if (victim instanceof ServerPlayer targetPlayer) {
+            if (!cfg.enableBackstabPlayers || targetPlayer.isCreative() || targetPlayer.isSpectator()) {
+                return amount;
+            }
+            // Защита от случайных бэкстабов в открытом PvP-кружении
+            boolean victimInCombat = (targetPlayer.tickCount - targetPlayer.getLastHurtByMobTimestamp()) <= COMBAT_COOLDOWN_TICKS;
+            boolean attackerInCombat = (player.tickCount - player.getLastHurtByMobTimestamp()) <= COMBAT_COOLDOWN_TICKS;
+            if (victimInCombat || attackerInCombat) {
+                return amount;
+            }
+            dotThreshold = BACKSTAB_DOT_PLAYER;
+        } else {
+            return amount;
+        }
+
+        double dx = player.getX() - victim.getX();
+        double dz = player.getZ() - victim.getZ();
         double horizDistSqr = dx * dx + dz * dz;
         if (horizDistSqr < 1e-6) {
             return amount;
@@ -77,14 +117,14 @@ public abstract class BackstabMixin {
         double toPlayerX = dx / horizDist;
         double toPlayerZ = dz / horizDist;
 
-        double headRad = Math.toRadians(monster.getYHeadRot());
+        double headRad = Math.toRadians(victim.getYHeadRot());
         double lookX = -Math.sin(headRad);
         double lookZ = Math.cos(headRad);
 
         double dot = lookX * toPlayerX + lookZ * toPlayerZ;
-        if (dot < BACKSTAB_DOT_THRESHOLD) {
+        if (dot < dotThreshold) {
             if (cfg.silentBackstab) {
-                SilentBackstabTracker.markSilent(monster.getUUID(), player.getUUID(), level.getGameTime());
+                SilentBackstabTracker.markSilent(victim.getUUID(), player.getUUID(), level.getGameTime());
             }
 
             float mult = cfg.backstabMultiplier;
@@ -92,9 +132,9 @@ public abstract class BackstabMixin {
 
             level.playSound(
                     null,
-                    monster.getX(),
-                    monster.getY(),
-                    monster.getZ(),
+                    victim.getX(),
+                    victim.getY(),
+                    victim.getZ(),
                     SoundEvents.PLAYER_ATTACK_CRIT,
                     SoundSource.PLAYERS,
                     1.0F,
@@ -103,15 +143,15 @@ public abstract class BackstabMixin {
 
             level.sendParticles(
                     ParticleTypes.CRIT,
-                    monster.getX(),
-                    monster.getY() + monster.getBbHeight() * 0.75,
-                    monster.getZ(),
+                    victim.getX(),
+                    victim.getY() + victim.getBbHeight() * 0.75,
+                    victim.getZ(),
                     12,
                     0.3, 0.3, 0.3,
                     0.2
             );
 
-            SoundDebug.logBackstab(player, monster, amount, boosted, mult);
+            SoundDebug.logBackstab(player, victim, amount, boosted, mult);
             return boosted;
         }
 

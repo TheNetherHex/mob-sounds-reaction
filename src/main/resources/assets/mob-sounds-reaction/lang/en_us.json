@@ -149,5 +149,10 @@
   "config.mob-sounds-reaction.enum.hud_voice_color_mode.match_theme": "Match Main Theme",
   "config.mob-sounds-reaction.enum.hud_voice_color_mode.custom": "Custom Voice Color",
   "config.mob-sounds-reaction.option.custom_color_voice": "Custom Voice Bar Color",
-  "config.mob-sounds-reaction.option.custom_color_voice.tooltip": "Color used for the voice sub-bar when Voice Bar Color Mode is set to Custom."
+  "config.mob-sounds-reaction.option.custom_color_voice.tooltip": "Color used for the voice sub-bar when Voice Bar Color Mode is set to Custom.",
+
+  "config.mob-sounds-reaction.option.enable_backstab_passive": "Backstab Passive Mobs",
+  "config.mob-sounds-reaction.option.enable_backstab_passive.tooltip": "Allows stealth backstabs against peaceful mobs (cows, pigs, sheep) if they are not fleeing.",
+  "config.mob-sounds-reaction.option.enable_backstab_players": "Backstab Players (PvP)",
+  "config.mob-sounds-reaction.option.enable_backstab_players.tooltip": "Allows stealth backstabs against other players when neither player was recently in combat."
 }

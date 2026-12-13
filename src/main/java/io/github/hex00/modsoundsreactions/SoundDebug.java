@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.level.gameevent.EntityPositionSource;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.entity.LivingEntity;
 
 import java.util.HashMap;
 import java.util.Locale;
@@ -301,7 +302,7 @@ public final class SoundDebug {
 
     public static void logBackstab(
             ServerPlayer player,
-            Monster monster,
+            LivingEntity monster,
             float baseAmount,
             float boostedAmount,
             float multiplier

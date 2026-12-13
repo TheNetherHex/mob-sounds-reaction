@@ -144,8 +144,10 @@ public final class ModConfig {
     public boolean enableDirectionalVision = true;
     public double backBlindSpotCloseDist = 2.0;
     public boolean enableBackstab = true;
-    public float backstabMultiplier = 1.75F;
+    public float backstabMultiplier = 2.0F;
     public boolean silentBackstab = true;
+    public boolean enableBackstabPassiveMobs = true;
+    public boolean enableBackstabPlayers = true;
 
     // --- 5. ИИ и засады ---
     public int mobMemorySeconds = 13;

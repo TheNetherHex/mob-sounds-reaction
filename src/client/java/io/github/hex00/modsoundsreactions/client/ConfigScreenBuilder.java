@@ -351,23 +351,21 @@ public final class ConfigScreenBuilder {
                 .build());
 
         stealthCombat.addEntry(eb.startBooleanToggle(
-                        Component.translatable("config.mob-sounds-reaction.option.enable_backstab"),
-                        cfg.enableBackstab
+                        Component.translatable("config.mob-sounds-reaction.option.enable_backstab_passive"),
+                        cfg.enableBackstabPassiveMobs
                 )
-                .setDefaultValue(defaults.enableBackstab)
-                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.enable_backstab.tooltip"))
-                .setSaveConsumer(val -> cfg.enableBackstab = val)
+                .setDefaultValue(defaults.enableBackstabPassiveMobs)
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.enable_backstab_passive.tooltip"))
+                .setSaveConsumer(val -> cfg.enableBackstabPassiveMobs = val)
                 .build());
 
-        stealthCombat.addEntry(eb.startFloatField(
-                        Component.translatable("config.mob-sounds-reaction.option.backstab_multiplier"),
-                        cfg.backstabMultiplier
+        stealthCombat.addEntry(eb.startBooleanToggle(
+                        Component.translatable("config.mob-sounds-reaction.option.enable_backstab_players"),
+                        cfg.enableBackstabPlayers
                 )
-                .setMin(1.1F)
-                .setMax(4.0F)
-                .setDefaultValue(defaults.backstabMultiplier)
-                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.backstab_multiplier.tooltip"))
-                .setSaveConsumer(val -> cfg.backstabMultiplier = val)
+                .setDefaultValue(defaults.enableBackstabPlayers)
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.enable_backstab_players.tooltip"))
+                .setSaveConsumer(val -> cfg.enableBackstabPlayers = val)
                 .build());
 
         stealthCombat.addEntry(eb.startBooleanToggle(

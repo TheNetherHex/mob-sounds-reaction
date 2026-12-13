@@ -149,5 +149,10 @@
   "config.mob-sounds-reaction.enum.hud_voice_color_mode.match_theme": "Как общая тема",
   "config.mob-sounds-reaction.enum.hud_voice_color_mode.custom": "Свой цвет голоса",
   "config.mob-sounds-reaction.option.custom_color_voice": "Свой цвет полоски голоса",
-  "config.mob-sounds-reaction.option.custom_color_voice.tooltip": "Цвет под-полоски голоса при режиме «Свой цвет голоса»."
+  "config.mob-sounds-reaction.option.custom_color_voice.tooltip": "Цвет под-полоски голоса при режиме «Свой цвет голоса».",
+
+  "config.mob-sounds-reaction.option.enable_backstab_passive": "Бэкстаб по мирным мобам",
+  "config.mob-sounds-reaction.option.enable_backstab_passive.tooltip": "Позволяет наносить скрытный удар в спину мирным мобам (коровам, свиньям и т.д.), пока они не убегают в панике.",
+  "config.mob-sounds-reaction.option.enable_backstab_players": "Бэкстаб по игрокам (PvP)",
+  "config.mob-sounds-reaction.option.enable_backstab_players.tooltip": "Позволяет наносить скрытный удар в спину другим игрокам, если никто из вас не был в бою последние 8 секунд."
 }
