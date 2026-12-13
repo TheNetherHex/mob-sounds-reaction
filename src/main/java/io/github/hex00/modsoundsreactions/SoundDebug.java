@@ -1,6 +1,7 @@
 package io.github.hex00.modsoundsreactions;
 
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -18,18 +19,51 @@ import net.minecraft.world.phys.Vec3;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class SoundDebug {
 
     private static final long WALL_LOG_COOLDOWN_TICKS = 20L;
     private static final Map<UUID, Long> WALL_LOG_THROTTLE = new HashMap<>();
+    private static final Set<UUID> DEBUG_ENABLED_PLAYERS = ConcurrentHashMap.newKeySet();
 
     private SoundDebug() {
     }
 
+    public static void setPlayerDebug(UUID playerId, boolean enabled) {
+        if (playerId == null) {
+            return;
+        }
+        if (enabled) {
+            DEBUG_ENABLED_PLAYERS.add(playerId);
+        } else {
+            DEBUG_ENABLED_PLAYERS.remove(playerId);
+        }
+    }
+
+    public static boolean togglePlayerDebug(UUID playerId) {
+        if (playerId == null) {
+            return false;
+        }
+        boolean next = !DEBUG_ENABLED_PLAYERS.contains(playerId);
+        setPlayerDebug(playerId, next);
+        return next;
+    }
+
+    public static void removePlayer(UUID playerId) {
+        if (playerId != null) {
+            DEBUG_ENABLED_PLAYERS.remove(playerId);
+        }
+    }
+
+    public static boolean isDebugFor(ServerPlayer player) {
+        return player != null && DEBUG_ENABLED_PLAYERS.contains(player.getUUID());
+    }
+
     public static boolean isDebug() {
-        return ModConfig.get().debugMode;
+        return !DEBUG_ENABLED_PLAYERS.isEmpty();
     }
 
     public static void registerCommand() {
@@ -37,15 +71,19 @@ public final class SoundDebug {
                 dispatcher.register(Commands.literal("mobsounds")
                         .then(Commands.literal("debug")
                                 .executes(context -> {
-                                    ModConfig cfg = ModConfig.get();
-                                    cfg.debugMode = !cfg.debugMode;
-                                    ModConfig.save();
+                                    ServerPlayer player = context.getSource().getPlayer();
+                                    if (player == null) {
+                                        return 0;
+                                    }
+
+                                    boolean enabled = togglePlayerDebug(player.getUUID());
+                                    ServerPlayNetworking.send(player, new DebugModePayload(enabled));
 
                                     Component stateComp = Component.translatable(
-                                            cfg.debugMode
+                                            enabled
                                                     ? "message.mob-sounds-reaction.debug.on"
                                                     : "message.mob-sounds-reaction.debug.off"
-                                    ).withStyle(cfg.debugMode ? ChatFormatting.GREEN : ChatFormatting.RED);
+                                    ).withStyle(enabled ? ChatFormatting.GREEN : ChatFormatting.RED);
 
                                     context.getSource().sendSuccess(
                                             () -> Component.translatable(
@@ -67,7 +105,7 @@ public final class SoundDebug {
             InvestigateSoundGoal.State state,
             BlockPos soundPos
     ) {
-        if (!isDebug() || level == null || monster == null) {
+        if (DEBUG_ENABLED_PLAYERS.isEmpty() || level == null || monster == null) {
             return;
         }
 
@@ -82,30 +120,31 @@ public final class SoundDebug {
                     new EntityPositionSource(monster, monster.getEyeHeight()),
                     arrivalTicks
             );
-            level.sendParticles(vibration, origin.x, origin.y, origin.z, 1, 0.0, 0.0, 0.0, 0.0);
+            sendParticlesToViewers(level, vibration, origin.x, origin.y, origin.z, 1, 0.0, 0.0, 0.0, 0.0);
         }
 
         double y = monster.getY() + monster.getBbHeight() + 0.45;
         ParticleOptions particle = switch (state) {
-            case ALERT, BLOCKED -> ParticleTypes.SMOKE;
+            case CALM_GLANCE, ALERT, BLOCKED -> ParticleTypes.SMOKE;
             case INVESTIGATE -> ParticleTypes.NOTE;
             case RUSH -> ParticleTypes.FLAME;
             case HUNT -> ParticleTypes.SOUL_FIRE_FLAME;
             case SEARCH -> ParticleTypes.CLOUD;
         };
 
-        int count = state == InvestigateSoundGoal.State.INVESTIGATE
+        int count = (state == InvestigateSoundGoal.State.INVESTIGATE || state == InvestigateSoundGoal.State.CALM_GLANCE)
                 ? 1
                 : (state == InvestigateSoundGoal.State.RUSH || state == InvestigateSoundGoal.State.HUNT ? 6 : 4);
         double speed = state == InvestigateSoundGoal.State.INVESTIGATE ? 1.0 : 0.02;
-        level.sendParticles(particle, monster.getX(), y, monster.getZ(), count, 0.2, 0.1, 0.2, speed);
+        sendParticlesToViewers(level, particle, monster.getX(), y, monster.getZ(), count, 0.2, 0.1, 0.2, speed);
     }
 
     public static void onSearchTick(ServerLevel level, Monster monster, int stateTicks) {
-        if (!isDebug() || level == null || monster == null || stateTicks % 8 != 0) {
+        if (DEBUG_ENABLED_PLAYERS.isEmpty() || level == null || monster == null || stateTicks % 8 != 0) {
             return;
         }
-        level.sendParticles(
+        sendParticlesToViewers(
+                level,
                 ParticleTypes.CLOUD,
                 monster.getX(),
                 monster.getY() + monster.getBbHeight() + 0.35,
@@ -117,10 +156,11 @@ public final class SoundDebug {
     }
 
     public static void onSpottedPlayer(ServerLevel level, Monster monster) {
-        if (!isDebug() || level == null || monster == null) {
+        if (DEBUG_ENABLED_PLAYERS.isEmpty() || level == null || monster == null) {
             return;
         }
-        level.sendParticles(
+        sendParticlesToViewers(
+                level,
                 ParticleTypes.ANGRY_VILLAGER,
                 monster.getX(),
                 monster.getY() + monster.getBbHeight() + 0.4,
@@ -142,7 +182,10 @@ public final class SoundDebug {
             boolean heard,
             boolean borderline
     ) {
-        if (!isDebug()) {
+        if (DEBUG_ENABLED_PLAYERS.isEmpty()) {
+            return;
+        }
+        if (targetPlayer != null && !isDebugFor(targetPlayer)) {
             return;
         }
 
@@ -177,7 +220,7 @@ public final class SoundDebug {
                 ).withStyle(ChatFormatting.GRAY))
                 .append(Component.translatable(resultKey).withStyle(resultColor));
 
-        sendToPlayerOrNearby(level, targetPlayer, monster.position(), msg);
+        sendToDebugViewers(level, targetPlayer, monster.position(), msg);
     }
 
     public static void logWallBlocked(
@@ -188,7 +231,10 @@ public final class SoundDebug {
             double rFinal,
             double dist
     ) {
-        if (!isDebug()) {
+        if (DEBUG_ENABLED_PLAYERS.isEmpty()) {
+            return;
+        }
+        if (targetPlayer != null && !isDebugFor(targetPlayer)) {
             return;
         }
 
@@ -212,14 +258,13 @@ public final class SoundDebug {
                 .append(Component.translatable("message.mob-sounds-reaction.debug.result.blocked")
                         .withStyle(ChatFormatting.DARK_GRAY));
 
-        sendToPlayerOrNearby(level, targetPlayer, monster.position(), msg);
+        sendToDebugViewers(level, targetPlayer, monster.position(), msg);
     }
 
     public static void logConsole(String message) {
-        if (!isDebug()) {
-            return;
+        if (ModConfig.get().debugMode) {
+            System.out.println("[MobSounds Debug] " + message);
         }
-        System.out.println("[MobSounds Debug] " + message);
     }
 
     public static void logBackstab(
@@ -229,7 +274,7 @@ public final class SoundDebug {
             float boostedAmount,
             float multiplier
     ) {
-        if (!isDebug() || player == null) {
+        if (!isDebugFor(player)) {
             return;
         }
         Component msg = Component.translatable(
@@ -245,14 +290,39 @@ public final class SoundDebug {
         player.sendSystemMessage(msg);
     }
 
-    private static void sendToPlayerOrNearby(ServerLevel level, ServerPlayer targetPlayer, Vec3 pos, Component msg) {
+    private static <T extends ParticleOptions> void sendParticlesToViewers(
+            ServerLevel level,
+            T particle,
+            double x,
+            double y,
+            double z,
+            int count,
+            double dx,
+            double dy,
+            double dz,
+            double speed
+    ) {
+        for (ServerPlayer viewer : level.players()) {
+            if (!DEBUG_ENABLED_PLAYERS.contains(viewer.getUUID())) {
+                continue;
+            }
+            if (viewer.distanceToSqr(x, y, z) > 64.0 * 64.0) {
+                continue;
+            }
+            level.sendParticles(viewer, particle, true, false, x, y, z, count, dx, dy, dz, speed);
+        }
+    }
+
+    private static void sendToDebugViewers(ServerLevel level, ServerPlayer targetPlayer, Vec3 pos, Component msg) {
         if (targetPlayer != null) {
-            targetPlayer.sendSystemMessage(msg);
+            if (isDebugFor(targetPlayer)) {
+                targetPlayer.sendSystemMessage(msg);
+            }
             return;
         }
-        for (ServerPlayer player : level.players()) {
-            if (player.distanceToSqr(pos) <= 48.0 * 48.0) {
-                player.sendSystemMessage(msg);
+        for (ServerPlayer viewer : level.players()) {
+            if (isDebugFor(viewer) && viewer.distanceToSqr(pos) <= 48.0 * 48.0) {
+                viewer.sendSystemMessage(msg);
             }
         }
     }

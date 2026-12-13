@@ -3,6 +3,7 @@ package io.github.hex00.modsoundsreactions.mixin;
 import io.github.hex00.modsoundsreactions.InvestigateSoundGoal;
 import io.github.hex00.modsoundsreactions.MobMemory;
 import io.github.hex00.modsoundsreactions.MobSoundsReaction;
+import io.github.hex00.modsoundsreactions.NeutralGlanceGoal;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
@@ -26,6 +27,7 @@ public abstract class MobMixin {
 	private void addSoundInvestigateGoal(EntityType<? extends Mob> entityType, Level level, CallbackInfo ci) {
 		if (level != null && !level.isClientSide() && (Object) this instanceof Monster monster) {
 			this.goalSelector.addGoal(3, new InvestigateSoundGoal(monster));
+			this.goalSelector.addGoal(4, new NeutralGlanceGoal(monster));
 		}
 	}
 

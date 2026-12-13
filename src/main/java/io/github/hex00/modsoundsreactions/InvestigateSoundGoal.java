@@ -22,12 +22,13 @@ import java.util.List;
 public class InvestigateSoundGoal extends Goal {
 
     public enum State {
-        ALERT,       // Насторожился (тихий звук / граница)
-        INVESTIGATE, // Проверка (9-16)
-        RUSH,        // Тревога (17+)
-        HUNT,        // Охота на lastKnownPos после потери визуального контакта
-        SEARCH,      // Осмотр и прочёсывание места
-        BLOCKED      // Упёрся в преграду (с особыми реакциями скелета, крипера и зомби)
+        CALM_GLANCE, // Спокойный взгляд на звук для нейтральных мобов (1–1.5 сек на месте)
+        ALERT,
+        INVESTIGATE,
+        RUSH,
+        HUNT,
+        SEARCH,
+        BLOCKED
     }
 
     private enum BarrierAction {
@@ -60,6 +61,7 @@ public class InvestigateSoundGoal extends Goal {
     private SoundAlert currentAlert;
     private BlockPos huntTargetPos;
     private BlockPos barrierBlockPos;
+    private Vec3 calmGlanceTarget;
 
     private long lastUpdateTick;
     private long lastAmbientSoundTick = -100L;
@@ -85,7 +87,7 @@ public class InvestigateSoundGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        if (this.monster.getTarget() != null) {
+        if (this.monster.getTarget() != null || SoundRules.isCurrentlyNeutral(this.monster)) {
             return false;
         }
         return this.monster.getAttached(MobSoundsReaction.SOUND_TARGET) != null || hasActiveHuntMemory();
@@ -99,11 +101,17 @@ public class InvestigateSoundGoal extends Goal {
         this.barrierAction = BarrierAction.NONE;
         this.creeperIgnited = false;
         this.barrierBlockPos = null;
+        this.calmGlanceTarget = null;
 
         this.currentAlert = this.monster.getAttached(MobSoundsReaction.SOUND_TARGET);
         if (this.currentAlert != null) {
             this.lastUpdateTick = this.currentAlert.timestamp();
             this.huntTargetPos = this.currentAlert.pos();
+
+            if (SoundRules.isCurrentlyNeutral(this.monster)) {
+                enterCalmGlance(this.currentAlert);
+                return;
+            }
 
             if (this.currentAlert.strength() >= LOUD_SOUND_THRESHOLD) {
                 enterRush(this.currentAlert);
@@ -115,17 +123,19 @@ public class InvestigateSoundGoal extends Goal {
             return;
         }
 
-        MobMemory memory = this.monster.getAttached(MobSoundsReaction.MOB_MEMORY);
-        if (memory != null && memory.getMemoryTicks() > 0 && memory.getLastKnownPos() != null) {
-            enterHunt(memory.getLastKnownPos());
-        } else {
-            this.finished = true;
+        if (!SoundRules.isCurrentlyNeutral(this.monster)) {
+            MobMemory memory = this.monster.getAttached(MobSoundsReaction.MOB_MEMORY);
+            if (memory != null && memory.getMemoryTicks() > 0 && memory.getLastKnownPos() != null) {
+                enterHunt(memory.getLastKnownPos());
+                return;
+            }
         }
+        this.finished = true;
     }
 
     @Override
     public boolean canContinueToUse() {
-        if (this.monster.getTarget() != null) {
+        if (this.monster.getTarget() != null || SoundRules.isCurrentlyNeutral(this.monster)) {
             return false;
         }
         return !this.finished;
@@ -145,10 +155,46 @@ public class InvestigateSoundGoal extends Goal {
         handleIncomingAlert();
 
         switch (this.state) {
+            case CALM_GLANCE -> tickCalmGlance();
             case ALERT -> tickAlert();
             case INVESTIGATE, RUSH, HUNT -> tickMove();
             case SEARCH -> tickSearch();
             case BLOCKED -> tickBlocked();
+        }
+    }
+
+    private void enterCalmGlance(SoundAlert alert) {
+        this.state = State.CALM_GLANCE;
+        this.currentAlert = alert;
+        this.huntTargetPos = alert.pos();
+        this.stateTicks = 25; // 1.25 сек спокойного взгляда
+
+        // Иногда лениво поглядывает на ближайшего игрока (до 8 блоков), иначе — в точку звука
+        Vec3 target = Vec3.atCenterOf(alert.pos());
+        if (this.monster.getRandom().nextInt(4) == 0 && this.monster.level() instanceof ServerLevel serverLevel) {
+            var nearest = serverLevel.getNearestPlayer(this.monster, 8.0);
+            if (nearest != null && !nearest.isSpectator()) {
+                target = nearest.getEyePosition();
+            }
+        }
+        this.calmGlanceTarget = target;
+
+        if (this.monster.level() instanceof ServerLevel serverLevel) {
+            SoundDebug.onStateChange(serverLevel, this.monster, State.CALM_GLANCE, alert.pos());
+        }
+    }
+
+    private void tickCalmGlance() {
+        if (!SoundRules.isCurrentlyNeutral(this.monster)) {
+            // Если моба только что разозлили — выходим из спокойного состояния
+            this.finished = true;
+            return;
+        }
+        Vec3 target = this.calmGlanceTarget != null ? this.calmGlanceTarget : Vec3.atCenterOf(getActiveTargetPos());
+        this.monster.getLookControl().setLookAt(target.x, target.y, target.z);
+        this.stateTicks--;
+        if (this.stateTicks <= 0) {
+            this.finished = true;
         }
     }
 
@@ -175,6 +221,8 @@ public class InvestigateSoundGoal extends Goal {
         this.finished = false;
     }
 
+
+
     private boolean hasActiveHuntMemory() {
         MobMemory memory = this.monster.getAttached(MobSoundsReaction.MOB_MEMORY);
         return memory != null && memory.getMemoryTicks() > 0 && memory.getLastKnownPos() != null;
@@ -191,6 +239,12 @@ public class InvestigateSoundGoal extends Goal {
 
     private void handleIncomingAlert() {
         SoundAlert latestAlert = this.monster.getAttached(MobSoundsReaction.SOUND_TARGET);
+        if (SoundRules.isCurrentlyNeutral(this.monster)) {
+            this.lastUpdateTick = latestAlert.timestamp();
+            enterCalmGlance(latestAlert);
+            return;
+        }
+
         if (latestAlert == null || latestAlert.equals(this.currentAlert)) {
             return;
         }
@@ -221,6 +275,7 @@ public class InvestigateSoundGoal extends Goal {
         } else if (this.currentAlert != null) {
             this.monster.setAttached(MobSoundsReaction.SOUND_TARGET, this.currentAlert);
         }
+
     }
 
     // --- Переходы между состояниями ---

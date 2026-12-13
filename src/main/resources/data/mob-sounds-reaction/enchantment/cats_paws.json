@@ -2,6 +2,7 @@
   "description": {
     "translate": "enchantment.mob-sounds-reaction.cats_paws"
   },
+  "primary_items": "#minecraft:enchantable/foot_armor",
   "supported_items": "#minecraft:enchantable/foot_armor",
   "weight": 5,
   "max_level": 3,

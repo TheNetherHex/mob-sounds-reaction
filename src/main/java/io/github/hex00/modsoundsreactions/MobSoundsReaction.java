@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -28,6 +29,15 @@ public class MobSoundsReaction implements ModInitializer {
 	public void onInitialize() {
 		ModConfig.load();
 		PayloadTypeRegistry.clientboundPlay().register(NoiseHudPayload.TYPE, NoiseHudPayload.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(DebugModePayload.TYPE, DebugModePayload.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(DebugModePayload.TYPE, DebugModePayload.CODEC);
+
+		ServerPlayNetworking.registerGlobalReceiver(DebugModePayload.TYPE, (payload, context) ->
+				context.server().execute(() ->
+						SoundDebug.setPlayerDebug(context.player().getUUID(), payload.enabled())
+				)
+		);
+
 		SoundDebug.registerCommand();
 
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -40,8 +50,10 @@ public class MobSoundsReaction implements ModInitializer {
 			}
 		});
 
-		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-				SoundEmitter.onPlayerDisconnect(handler.getPlayer().getUUID())
-		);
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+			var playerId = handler.getPlayer().getUUID();
+			SoundEmitter.onPlayerDisconnect(playerId);
+			SoundDebug.removePlayer(playerId);
+		});
 	}
 }

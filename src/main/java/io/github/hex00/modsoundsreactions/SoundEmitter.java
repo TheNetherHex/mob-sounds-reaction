@@ -24,9 +24,12 @@ public final class SoundEmitter {
     private static final double LOUD_THRESHOLD = 17.0;
     private static final double LOUD_JUMP_DELTA = 5.0;
     private static final double ALERT_SCAN_RADIUS = 24.0;
+    private static final double NEUTRAL_GLANCE_MAX_DIST = 12.0;
 
     private record CooldownEntry(long timestamp, double strength, boolean isStep) {}
 
+    private static final long NEUTRAL_GLANCE_COOLDOWN_TICKS = 140L; // 7 секунд между взглядами
+    private static final Map<UUID, Long> NEUTRAL_COOLDOWN_CACHE = new HashMap<>();
     private static final Map<UUID, CooldownEntry> COOLDOWN_CACHE = new HashMap<>();
     private static final Map<BlockPos, Long> WORLD_POS_COOLDOWN = new HashMap<>();
     private static final Map<UUID, Integer> LAST_SENT_ALERT = new HashMap<>();
@@ -72,10 +75,11 @@ public final class SoundEmitter {
             return;
         }
 
-        double effectiveStrength = rawStrength;
+        ModConfig cfg = ModConfig.get();
+        double effectiveStrength = rawStrength * cfg.globalNoiseMultiplier;
         boolean muffledByRain = false;
 
-        if (!ignoreWeather) {
+        if (!ignoreWeather && cfg.enableWeatherDamping) {
             BlockPos weatherPos = BlockPos.containing(soundPos);
             if (level.isRainingAt(weatherPos)) {
                 muffledByRain = true;
@@ -83,9 +87,10 @@ public final class SoundEmitter {
             } else if (level.isRaining() && level.canSeeSky(weatherPos)) {
                 effectiveStrength -= 1.0;
             }
-            if (effectiveStrength <= 0.0) {
-                return;
-            }
+        }
+
+        if (effectiveStrength <= 0.0) {
+            return;
         }
 
         long gameTime = level.getGameTime();
@@ -93,10 +98,10 @@ public final class SoundEmitter {
 
         AABB searchBox = new AABB(soundPos, soundPos).inflate(effectiveStrength);
         List<Monster> monsters = level.getEntitiesOfClass(Monster.class, searchBox);
-
         BlockPos alertPos = BlockPos.containing(soundPos);
 
         for (Monster monster : monsters) {
+            // 1. Мобы, уже ведущие бой, не отвлекаются на звуки
             if (monster.getTarget() != null) {
                 continue;
             }
@@ -107,6 +112,7 @@ public final class SoundEmitter {
                 continue;
             }
 
+            // 2. Приоритет цели: не перебиваем свежий более громкий звук
             SoundAlert existingAlert = monster.getAttached(MobSoundsReaction.SOUND_TARGET);
             if (existingAlert != null
                     && existingAlert.strength() > effectiveStrength
@@ -114,31 +120,14 @@ public final class SoundEmitter {
                 continue;
             }
 
+            // 3. Трассировка луча через стены
             double rFinal = traceSoundThroughWalls(level, soundPos, eyePos, effectiveStrength);
             if (rFinal <= 0.0 || dist > rFinal) {
                 SoundDebug.logWallBlocked(level, sourcePlayer, monster, effectiveStrength, rFinal, dist);
                 continue;
             }
-// 7. Начисляем уверенность в памяти моба (повторные звуки суммируются до 100)
-            float confidenceGain;
-            if (effectiveStrength <= 8.0) {
-                confidenceGain = 25.0F + level.getRandom().nextFloat() * 10.0F; // 25..35
-            } else if (effectiveStrength < 17.0) {
-                confidenceGain = 45.0F + level.getRandom().nextFloat() * 10.0F; // 45..55
-            } else {
-                // Громкий звук 17+: 70..84 (чтобы один обычный шаг/удар не запускал крипера >= 85 без 2+ звуков или 22+)
-                confidenceGain = effectiveStrength >= 22.0
-                        ? 80.0F + level.getRandom().nextFloat() * 5.0F
-                        : 70.0F + level.getRandom().nextFloat() * 14.0F;
-            }
 
-            MobMemory memory = monster.getAttached(MobSoundsReaction.MOB_MEMORY);
-            if (memory == null) {
-                memory = new MobMemory(confidenceGain, alertPos, effectiveStrength >= 17.0 ? 180 : 0, gameTime);
-                monster.setAttached(MobSoundsReaction.MOB_MEMORY, memory);
-            } else {
-                memory.addSoundConfidence(confidenceGain, alertPos, gameTime, effectiveStrength >= 17.0);
-            }
+            // 4. Анти-спам кулдаун
             UUID monsterId = monster.getUUID();
             CooldownEntry lastCheck = COOLDOWN_CACHE.get(monsterId);
             if (lastCheck != null) {
@@ -157,9 +146,10 @@ public final class SoundEmitter {
             }
             COOLDOWN_CACHE.put(monsterId, new CooldownEntry(gameTime, effectiveStrength, isStep));
 
+            // 5. Эффект «показалось» на дальней границе слышимости
             double nearZone = rFinal * 0.6;
             double chance = 1.0;
-            if (dist > nearZone) {
+            if (cfg.enableHearChance && dist > nearZone) {
                 double falloffRange = rFinal * 0.4;
                 double t = falloffRange > 1e-6 ? Math.clamp((dist - nearZone) / falloffRange, 0.0, 1.0) : 1.0;
                 chance = 1.0 - t * 0.75;
@@ -172,6 +162,30 @@ public final class SoundEmitter {
                 continue;
             }
 
+            // 6. Нейтральные мобы (эндермены, зомби-пиглины, дневные пауки и т.д.)
+            // не копят confidence, не включают тревогу HUD и только спокойно оборачиваются на близкий звук
+            // 6. Нейтральные мобы (эндермены, зомби-пиглины, дневные пауки и т.д.)
+            // не копят confidence, не включают тревогу HUD и лишь изредка (раз в 7 сек) поворачивают голову на громкий близкий звук
+            if (SoundRules.isCurrentlyNeutral(monster)) {
+                Long lastNeutral = NEUTRAL_COOLDOWN_CACHE.get(monsterId);
+                boolean onNeutralCooldown = lastNeutral != null
+                        && (gameTime - lastNeutral) >= 0L
+                        && (gameTime - lastNeutral) < NEUTRAL_GLANCE_COOLDOWN_TICKS;
+
+                if (!onNeutralCooldown
+                        && effectiveStrength >= 8.0
+                        && dist <= NEUTRAL_GLANCE_MAX_DIST
+                        && monster.getAttached(MobSoundsReaction.SOUND_TARGET) == null) {
+                    NEUTRAL_COOLDOWN_CACHE.put(monsterId, gameTime);
+                    monster.setAttached(
+                            MobSoundsReaction.SOUND_TARGET,
+                            new SoundAlert(alertPos, Math.min(effectiveStrength, 8.0), gameTime, true)
+                    );
+                }
+                continue;
+            }
+
+            // 7. Враждебные (или уже заагренные) мобы: цель, статус для HUD и уверенность
             monster.setAttached(
                     MobSoundsReaction.SOUND_TARGET,
                     new SoundAlert(alertPos, effectiveStrength, gameTime, borderline)
@@ -181,9 +195,28 @@ public final class SoundEmitter {
             if (oldState == null || immediateState > oldState) {
                 monster.setAttached(MobSoundsReaction.MOB_ALERT_STATE, immediateState);
             }
+
+            float confidenceGain;
+            if (effectiveStrength <= 8.0) {
+                confidenceGain = 25.0F + level.getRandom().nextFloat() * 10.0F;
+            } else if (effectiveStrength < 17.0) {
+                confidenceGain = 45.0F + level.getRandom().nextFloat() * 10.0F;
+            } else {
+                confidenceGain = effectiveStrength >= 22.0
+                        ? 80.0F + level.getRandom().nextFloat() * 5.0F
+                        : 70.0F + level.getRandom().nextFloat() * 14.0F;
+            }
+
+            MobMemory memory = monster.getAttached(MobSoundsReaction.MOB_MEMORY);
+            if (memory == null) {
+                memory = new MobMemory(confidenceGain, alertPos, effectiveStrength >= 17.0 ? 180 : 0, gameTime);
+                monster.setAttached(MobSoundsReaction.MOB_MEMORY, memory);
+            } else {
+                memory.addSoundConfidence(confidenceGain, alertPos, gameTime, effectiveStrength >= 17.0);
+            }
         }
 
-        // Отправляем пакет шума и актуального статуса мобов игроку
+        // 8. Отправляем пакет шума и актуального статуса мобов игроку
         if (sourcePlayer != null) {
             int maxAlert = computeMaxMobAlertState(level, sourcePlayer);
             LAST_SENT_ALERT.put(sourcePlayer.getUUID(), maxAlert);
@@ -194,9 +227,6 @@ public final class SoundEmitter {
         }
     }
 
-    /**
-     * Возвращает максимальный уровень тревоги враждебных мобов в радиусе 24 блоков от игрока.
-     */
     public static int computeMaxMobAlertState(ServerLevel level, ServerPlayer player) {
         if (level == null || player == null || player.isSpectator()) {
             return 0;
@@ -211,7 +241,7 @@ public final class SoundEmitter {
                 continue;
             }
             if (monster.getTarget() == player) {
-                return 3; // Моб уже в бою с игроком
+                return 3;
             }
             Integer state = monster.getAttached(MobSoundsReaction.MOB_ALERT_STATE);
             if (state != null && state > maxState) {
@@ -222,9 +252,6 @@ public final class SoundEmitter {
         return maxState;
     }
 
-    /**
-     * Периодическая синхронизация статуса тревоги каждые 10 тиков.
-     */
     public static void syncAlertStateIfNeeded(ServerPlayer player, int alertState) {
         UUID id = player.getUUID();
         Integer prev = LAST_SENT_ALERT.get(id);
@@ -285,6 +312,10 @@ public final class SoundEmitter {
         WORLD_POS_COOLDOWN.entrySet().removeIf(entry -> {
             long age = gameTime - entry.getValue();
             return age < 0L || age >= WORLD_POS_COOLDOWN_TICKS;
+        });
+        NEUTRAL_COOLDOWN_CACHE.entrySet().removeIf(entry -> {
+            long age = gameTime - entry.getValue();
+            return age < 0L || age >= NEUTRAL_GLANCE_COOLDOWN_TICKS;
         });
     }
 }

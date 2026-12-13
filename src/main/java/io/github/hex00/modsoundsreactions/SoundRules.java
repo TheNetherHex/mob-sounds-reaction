@@ -21,6 +21,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.monster.spider.Spider;
 
 /**
  * Таблица материалов, поглощение стенами, модификатор брони и расчёт базовой силы шума (S_raw).
@@ -131,6 +134,24 @@ public final class SoundRules {
 
     public static double calculateStepSound(BlockState state, boolean isSprinting, boolean isSneaking) {
         return calculateStepSound(state, isSprinting, isSneaking, 1.0);
+    }
+
+    /**
+     * Проверяет, является ли моб сейчас нейтральным:
+     * - NeutralMob (эндермен, зомби-пиглин, волк, железный голем, белый медведь, пчела) пока не злой;
+     * - Паук / пещерный паук днём (при ярком свете) без текущей цели.
+     */
+    public static boolean isCurrentlyNeutral(Mob mob) {
+        if (mob == null) {
+            return false;
+        }
+        if (mob instanceof NeutralMob neutral) {
+            return !neutral.isAngry() && mob.getTarget() == null;
+        }
+        if (mob instanceof Spider) {
+            return mob.getTarget() == null && mob.getLightLevelDependentMagicValue() >= 0.5F;
+        }
+        return false;
     }
 
     /**

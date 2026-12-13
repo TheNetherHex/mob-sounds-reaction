@@ -20,7 +20,14 @@ public final class ConfigScreenBuilder {
                 .setParentScreen(parent)
                 .setTitle(Component.translatable("config.mob-sounds-reaction.title"));
 
-        builder.setSavingRunnable(ModConfig::save);
+        builder.setSavingRunnable(() -> {
+            ModConfig.save();
+            if (net.minecraft.client.Minecraft.getInstance().getConnection() != null) {
+                net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+                        new io.github.hex00.modsoundsreactions.DebugModePayload(cfg.debugMode)
+                );
+            }
+        });
 
         ConfigEntryBuilder eb = builder.entryBuilder();
 
