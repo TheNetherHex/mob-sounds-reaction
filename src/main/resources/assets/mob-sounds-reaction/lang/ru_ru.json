@@ -133,5 +133,21 @@
   "config.mob-sounds-reaction.option.voice_silence_threshold_db": "Порог тишины (дБ)",
   "config.mob-sounds-reaction.option.voice_silence_threshold_db.tooltip": "Шум микрофона тише этого порога игнорируется (поднимите, если мобы слышат клавиатуру или кулер).",
   "config.mob-sounds-reaction.option.voice_noise_multiplier_percent": "Чувствительность к голосу (%)",
-  "config.mob-sounds-reaction.option.voice_noise_multiplier_percent.tooltip": "Масштабирует радиус слышимости голоса от 50% до 200%."
+  "config.mob-sounds-reaction.option.voice_noise_multiplier_percent.tooltip": "Масштабирует радиус слышимости голоса от 50% до 200%.",
+
+  "hud.mob-sounds-reaction.tag.voice": " (Голос)",
+  "hud.mob-sounds-reaction.tag.whisper": " (Шёпот)",
+  "config.mob-sounds-reaction.option.hud_voice_mode": "Отображение голоса на HUD",
+  "config.mob-sounds-reaction.option.hud_voice_mode.tooltip": "SUB_BAR — отдельная полоска голоса под шумометром, COMBINED — общая шкала, HIDDEN — не показывать голос.",
+  "config.mob-sounds-reaction.enum.hud_voice_mode.sub_bar": "Под-полоска снизу",
+  "config.mob-sounds-reaction.enum.hud_voice_mode.combined": "Общая шкала",
+  "config.mob-sounds-reaction.enum.hud_voice_mode.hidden": "Скрыть",
+  "config.mob-sounds-reaction.option.hud_show_voice_tags": "Тег (Голос) / (Шёпот)",
+  "config.mob-sounds-reaction.option.hud_show_voice_tags.tooltip": "Показывает пометку (Голос) или (Шёпот) при активности микрофона.",
+  "config.mob-sounds-reaction.option.hud_voice_color_mode": "Цвет полоски голоса",
+  "config.mob-sounds-reaction.option.hud_voice_color_mode.tooltip": "Брать цвет из общей темы HUD или использовать отдельный цвет для под-полоски голоса.",
+  "config.mob-sounds-reaction.enum.hud_voice_color_mode.match_theme": "Как общая тема",
+  "config.mob-sounds-reaction.enum.hud_voice_color_mode.custom": "Свой цвет голоса",
+  "config.mob-sounds-reaction.option.custom_color_voice": "Свой цвет полоски голоса",
+  "config.mob-sounds-reaction.option.custom_color_voice.tooltip": "Цвет под-полоски голоса при режиме «Свой цвет голоса»."
 }

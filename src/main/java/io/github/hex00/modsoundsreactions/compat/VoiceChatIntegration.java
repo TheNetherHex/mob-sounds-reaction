@@ -161,7 +161,7 @@ public class VoiceChatIntegration implements VoicechatPlugin {
         ServerLevel serverLevel = player.level();
         serverLevel.getServer().execute(() -> {
             if (!player.isRemoved() && player.isAlive()) {
-                SoundEmitter.emitSound(serverLevel, player.getEyePosition(), finalStrength, player, false);
+                SoundEmitter.emitVoiceSound(serverLevel, player.getEyePosition(), finalStrength, player, isWhispering);
                 SoundDebug.logVoice(player, effectiveDb, finalStrength, isWhispering);
             }
         });

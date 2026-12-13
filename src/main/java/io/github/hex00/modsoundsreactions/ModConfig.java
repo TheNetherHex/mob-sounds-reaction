@@ -66,6 +66,37 @@ public final class ModConfig {
         }
     }
 
+    public enum HudVoiceMode {
+        SUB_BAR("config.mob-sounds-reaction.enum.hud_voice_mode.sub_bar"),
+        COMBINED("config.mob-sounds-reaction.enum.hud_voice_mode.combined"),
+        HIDDEN("config.mob-sounds-reaction.enum.hud_voice_mode.hidden");
+
+        private final String translationKey;
+
+        HudVoiceMode(String translationKey) {
+            this.translationKey = translationKey;
+        }
+
+        public String getTranslationKey() {
+            return this.translationKey;
+        }
+    }
+
+    public enum HudVoiceColorMode {
+        MATCH_THEME("config.mob-sounds-reaction.enum.hud_voice_color_mode.match_theme"),
+        CUSTOM("config.mob-sounds-reaction.enum.hud_voice_color_mode.custom");
+
+        private final String translationKey;
+
+        HudVoiceColorMode(String translationKey) {
+            this.translationKey = translationKey;
+        }
+
+        public String getTranslationKey() {
+            return this.translationKey;
+        }
+    }
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path CONFIG_PATH = FabricLoader.getInstance()
             .getConfigDir()
@@ -96,6 +127,10 @@ public final class ModConfig {
     public int customColorQuiet = 0x55FF55;
     public int customColorMedium = 0xFF9900;
     public int customColorLoud = 0xFF3333;
+    public HudVoiceMode hudVoiceMode = HudVoiceMode.SUB_BAR;
+    public boolean hudShowVoiceTags = true;
+    public HudVoiceColorMode hudVoiceColorMode = HudVoiceColorMode.CUSTOM;
+    public int customColorVoice = 0x44CCFF;
 
     // --- 3. Шум и физика ---
     public double globalNoiseMultiplier = 1.0;
@@ -165,7 +200,10 @@ public final class ModConfig {
         if (this.hudStyle == null) this.hudStyle = HudStyle.BAR;
         if (this.hudAnchor == null) this.hudAnchor = HudAnchor.ABOVE_ACTION_BAR;
         if (this.hudColorTheme == null) this.hudColorTheme = HudColorTheme.TRAFFIC_LIGHT;
+        if (this.hudVoiceMode == null) this.hudVoiceMode = HudVoiceMode.SUB_BAR;
+        if (this.hudVoiceColorMode == null) this.hudVoiceColorMode = HudVoiceColorMode.CUSTOM;
 
+        this.customColorVoice &= 0x00FFFFFF;
         this.hudOffsetX = Math.clamp(this.hudOffsetX, -300, 300);
         this.hudOffsetY = Math.clamp(this.hudOffsetY, -300, 300);
         this.hudScalePercent = Math.clamp(this.hudScalePercent, 75, 150);

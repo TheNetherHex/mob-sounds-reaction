@@ -79,6 +79,16 @@ public final class SoundEmitter {
         emitSound(level, Vec3.atCenterOf(pos), rawStrength, null, false, false, false);
     }
 
+    public static void emitVoiceSound(
+            ServerLevel level,
+            Vec3 soundPos,
+            double rawStrength,
+            ServerPlayer sourcePlayer,
+            boolean isWhispering
+    ) {
+        emitSound(level, soundPos, rawStrength, sourcePlayer, false, false, false, true, isWhispering);
+    }
+
     public static void emitSound(
             ServerLevel level,
             Vec3 soundPos,
@@ -88,9 +98,20 @@ public final class SoundEmitter {
             boolean ignoreWeather,
             boolean isHazard
     ) {
-        if (level == null || soundPos == null || rawStrength <= 0.0) {
-            return;
-        }
+        emitSound(level, soundPos, rawStrength, sourcePlayer, isStep, ignoreWeather, isHazard, false, false);
+    }
+
+    public static void emitSound(
+            ServerLevel level,
+            Vec3 soundPos,
+            double rawStrength,
+            ServerPlayer sourcePlayer,
+            boolean isStep,
+            boolean ignoreWeather,
+            boolean isHazard,
+            boolean isVoice,
+            boolean isWhispering
+    ) {
 
         ModConfig cfg = ModConfig.get();
         double effectiveStrength = rawStrength * cfg.globalNoiseMultiplier;
@@ -255,9 +276,11 @@ public final class SoundEmitter {
         if (sourcePlayer != null) {
             int maxAlert = computeMaxMobAlertState(level, sourcePlayer);
             LAST_SENT_ALERT.put(sourcePlayer.getUUID(), maxAlert);
+            float worldVal = isVoice ? -1.0F : (float) effectiveStrength;
+            float voiceVal = isVoice ? (float) effectiveStrength : -1.0F;
             ServerPlayNetworking.send(
                     sourcePlayer,
-                    new NoiseHudPayload((float) effectiveStrength, muffledByRain, maxAlert)
+                    new NoiseHudPayload(worldVal, voiceVal, isVoice && isWhispering, !isVoice && muffledByRain, maxAlert)
             );
         }
     }
@@ -347,7 +370,7 @@ public final class SoundEmitter {
         Integer prev = LAST_SENT_ALERT.get(id);
         if (prev == null || prev != alertState || alertState > 0) {
             LAST_SENT_ALERT.put(id, alertState);
-            ServerPlayNetworking.send(player, new NoiseHudPayload(0.0F, false, alertState));
+            ServerPlayNetworking.send(player, new NoiseHudPayload(-1.0F, -1.0F, false, false, alertState));
         }
     }
 

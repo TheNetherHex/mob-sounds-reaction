@@ -133,5 +133,21 @@
   "config.mob-sounds-reaction.option.voice_silence_threshold_db": "Silence Threshold (dB)",
   "config.mob-sounds-reaction.option.voice_silence_threshold_db.tooltip": "Microphone volume below this dB threshold is ignored (increase if keyboard/fan triggers mobs).",
   "config.mob-sounds-reaction.option.voice_noise_multiplier_percent": "Voice Sensitivity (%)",
-  "config.mob-sounds-reaction.option.voice_noise_multiplier_percent.tooltip": "Scales the hearing radius of your voice from 50% to 200%."
+  "config.mob-sounds-reaction.option.voice_noise_multiplier_percent.tooltip": "Scales the hearing radius of your voice from 50% to 200%.",
+
+  "hud.mob-sounds-reaction.tag.voice": " (Voice)",
+  "hud.mob-sounds-reaction.tag.whisper": " (Whisper)",
+  "config.mob-sounds-reaction.option.hud_voice_mode": "Voice Meter Mode",
+  "config.mob-sounds-reaction.option.hud_voice_mode.tooltip": "SUB_BAR — thin voice bar below the main meter, COMBINED — shared bar, HIDDEN — hide voice on HUD.",
+  "config.mob-sounds-reaction.enum.hud_voice_mode.sub_bar": "Sub-bar (Below)",
+  "config.mob-sounds-reaction.enum.hud_voice_mode.combined": "Combined",
+  "config.mob-sounds-reaction.enum.hud_voice_mode.hidden": "Hidden",
+  "config.mob-sounds-reaction.option.hud_show_voice_tags": "Show Voice / Whisper Tag",
+  "config.mob-sounds-reaction.option.hud_show_voice_tags.tooltip": "Displays (Voice) or (Whisper) next to status tags when speaking.",
+  "config.mob-sounds-reaction.option.hud_voice_color_mode": "Voice Bar Color Mode",
+  "config.mob-sounds-reaction.option.hud_voice_color_mode.tooltip": "Use the main HUD theme gradient or a dedicated custom color for the voice sub-bar.",
+  "config.mob-sounds-reaction.enum.hud_voice_color_mode.match_theme": "Match Main Theme",
+  "config.mob-sounds-reaction.enum.hud_voice_color_mode.custom": "Custom Voice Color",
+  "config.mob-sounds-reaction.option.custom_color_voice": "Custom Voice Bar Color",
+  "config.mob-sounds-reaction.option.custom_color_voice.tooltip": "Color used for the voice sub-bar when Voice Bar Color Mode is set to Custom."
 }

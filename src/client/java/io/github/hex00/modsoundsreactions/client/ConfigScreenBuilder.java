@@ -213,13 +213,44 @@ public final class ConfigScreenBuilder {
                 .setSaveConsumer(val -> cfg.customColorQuiet = val & 0x00FFFFFF)
                 .build());
 
-        hudCat.addEntry(eb.startColorField(
-                        Component.translatable("config.mob-sounds-reaction.option.custom_color_medium"),
-                        cfg.customColorMedium & 0x00FFFFFF
+        hudCat.addEntry(eb.startEnumSelector(
+                        Component.translatable("config.mob-sounds-reaction.option.hud_voice_mode"),
+                        ModConfig.HudVoiceMode.class,
+                        cfg.hudVoiceMode
                 )
-                .setDefaultValue(defaults.customColorMedium & 0x00FFFFFF)
-                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.custom_color_medium.tooltip"))
-                .setSaveConsumer(val -> cfg.customColorMedium = val & 0x00FFFFFF)
+                .setDefaultValue(defaults.hudVoiceMode)
+                .setEnumNameProvider(val -> Component.translatable(((ModConfig.HudVoiceMode) val).getTranslationKey()))
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.hud_voice_mode.tooltip"))
+                .setSaveConsumer(val -> cfg.hudVoiceMode = val)
+                .build());
+
+        hudCat.addEntry(eb.startBooleanToggle(
+                        Component.translatable("config.mob-sounds-reaction.option.hud_show_voice_tags"),
+                        cfg.hudShowVoiceTags
+                )
+                .setDefaultValue(defaults.hudShowVoiceTags)
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.hud_show_voice_tags.tooltip"))
+                .setSaveConsumer(val -> cfg.hudShowVoiceTags = val)
+                .build());
+
+        hudCat.addEntry(eb.startEnumSelector(
+                        Component.translatable("config.mob-sounds-reaction.option.hud_voice_color_mode"),
+                        ModConfig.HudVoiceColorMode.class,
+                        cfg.hudVoiceColorMode
+                )
+                .setDefaultValue(defaults.hudVoiceColorMode)
+                .setEnumNameProvider(val -> Component.translatable(((ModConfig.HudVoiceColorMode) val).getTranslationKey()))
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.hud_voice_color_mode.tooltip"))
+                .setSaveConsumer(val -> cfg.hudVoiceColorMode = val)
+                .build());
+
+        hudCat.addEntry(eb.startColorField(
+                        Component.translatable("config.mob-sounds-reaction.option.custom_color_voice"),
+                        cfg.customColorVoice & 0x00FFFFFF
+                )
+                .setDefaultValue(defaults.customColorVoice & 0x00FFFFFF)
+                .setTooltip(Component.translatable("config.mob-sounds-reaction.option.custom_color_voice.tooltip"))
+                .setSaveConsumer(val -> cfg.customColorVoice = val & 0x00FFFFFF)
                 .build());
 
         hudCat.addEntry(eb.startColorField(

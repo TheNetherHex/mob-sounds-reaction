@@ -2,6 +2,7 @@ package io.github.hex00.modsoundsreactions.client;
 
 import io.github.hex00.modsoundsreactions.ModConfig;
 import io.github.hex00.modsoundsreactions.NoiseHudPayload;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -9,14 +10,16 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.ARGB;
 
 /**
- * Настраиваемый HUD-шумометр с полной поддержкой локализации (Minecraft 26.4).
+ * Настраиваемый HUD-шумометр с под-шкалой голосового чата (Minecraft 26.4).
  */
 public final class NoiseHudOverlay {
 
     private static final int BAR_WIDTH = 100;
     private static final int BAR_HEIGHT = 5;
+    private static final int VOICE_SUB_BAR_HEIGHT = 3;
     private static final int MINIMAL_BAR_WIDTH = 86;
     private static final int MINIMAL_BAR_HEIGHT = 4;
+    private static final int MINIMAL_VOICE_HEIGHT = 2;
     private static final int SEGMENTS = 8;
     private static final int BLOCK_SEGMENTS = 6;
     private static final double MAX_NOISE_SCALE = 25.0;
@@ -24,6 +27,9 @@ public final class NoiseHudOverlay {
 
     private static final long PEAK_HOLD_NANOS = 500_000_000L;
     private static final long SHAKE_DURATION_NANOS = 300_000_000L;
+
+    private static final String BLOCK_FILLED = "\u2588";
+    private static final String BLOCK_EMPTY = "\u2591";
 
     private static final int COLOR_BG            = 0x90000000;
     private static final int COLOR_BORDER        = 0xB02C2C2C;
@@ -37,6 +43,8 @@ public final class NoiseHudOverlay {
     private static final int COLOR_SILENT_TEXT   = 0xFF9E9E9E;
     private static final int COLOR_SNEAK         = 0xFF999999;
     private static final int COLOR_RAIN          = 0xFF55AAFF;
+    private static final int COLOR_VOICE_TAG     = 0xFF66DDFF;
+    private static final int COLOR_WHISPER_TAG   = 0xFFA29BFE;
     private static final int COLOR_ALERT_1       = 0xFFFFFF55;
     private static final int COLOR_ALERT_2       = 0xFFFF9900;
     private static final int COLOR_ALERT_3       = 0xFFFF3333;
@@ -48,6 +56,8 @@ public final class NoiseHudOverlay {
     private static final Component COMP_LOUD         = Component.translatable("hud.mob-sounds-reaction.status.loud");
     private static final Component COMP_TAG_SNEAK    = Component.translatable("hud.mob-sounds-reaction.tag.sneaking");
     private static final Component COMP_TAG_RAIN     = Component.translatable("hud.mob-sounds-reaction.tag.rain");
+    private static final Component COMP_TAG_VOICE    = Component.translatable("hud.mob-sounds-reaction.tag.voice");
+    private static final Component COMP_TAG_WHISPER  = Component.translatable("hud.mob-sounds-reaction.tag.whisper");
 
     private record ThemePalette(int quiet, int medium, int loud) {}
 
@@ -55,13 +65,19 @@ public final class NoiseHudOverlay {
     private static final ThemePalette PALETTE_SCULK   = new ThemePalette(0xFF15808D, 0xFF29DFEB, 0xFF82FFFF);
     private static final ThemePalette PALETTE_MONO    = new ThemePalette(0xFFAAAAAA, 0xFFD4D4D4, 0xFFFFFFFF);
 
+    private static final boolean VOICECHAT_LOADED = FabricLoader.getInstance().isModLoaded("voicechat");
+
     private static double displayedNoise = 0.0;
     private static double peakNoise = 0.0;
+    private static double displayedVoice = 0.0;
+    private static double peakVoice = 0.0;
     private static boolean muffledByRain = false;
+    private static boolean voiceWhispering = false;
     private static int mobAlertState = 0;
 
     private static float hudAlpha = 0.0F;
     private static long peakHoldEndNanos = 0L;
+    private static long peakVoiceHoldEndNanos = 0L;
     private static long shakeEndNanos = 0L;
     private static long lastFrameNanos = System.nanoTime();
 
@@ -74,18 +90,40 @@ public final class NoiseHudOverlay {
         }
 
         mobAlertState = payload.maxMobAlertState();
+        ModConfig cfg = ModConfig.get();
+        long now = System.nanoTime();
 
-        double incoming = payload.noiseStrength();
-        if (incoming > 0.0) {
-            long now = System.nanoTime();
-            displayedNoise = Math.max(displayedNoise, incoming);
+        double incomingNoise = payload.noiseStrength();
+        if (incomingNoise > 0.0) {
+            displayedNoise = Math.max(displayedNoise, incomingNoise);
             muffledByRain = payload.muffledByRain();
 
-            if (incoming >= peakNoise) {
-                peakNoise = incoming;
+            if (incomingNoise >= peakNoise) {
+                peakNoise = incomingNoise;
                 peakHoldEndNanos = now + PEAK_HOLD_NANOS;
             }
-            if (incoming >= LOUD_THRESHOLD) {
+            if (incomingNoise >= LOUD_THRESHOLD) {
+                shakeEndNanos = now + SHAKE_DURATION_NANOS;
+            }
+        }
+
+        double incomingVoice = payload.voiceStrength();
+        if (incomingVoice > 0.0 && cfg.hudVoiceMode != ModConfig.HudVoiceMode.HIDDEN) {
+            voiceWhispering = payload.voiceWhispering();
+            if (cfg.hudVoiceMode == ModConfig.HudVoiceMode.COMBINED) {
+                displayedNoise = Math.max(displayedNoise, incomingVoice);
+                if (incomingVoice >= peakNoise) {
+                    peakNoise = incomingVoice;
+                    peakHoldEndNanos = now + PEAK_HOLD_NANOS;
+                }
+            } else {
+                displayedVoice = Math.max(displayedVoice, incomingVoice);
+                if (incomingVoice >= peakVoice) {
+                    peakVoice = incomingVoice;
+                    peakVoiceHoldEndNanos = now + PEAK_HOLD_NANOS;
+                }
+            }
+            if (incomingVoice >= LOUD_THRESHOLD) {
                 shakeEndNanos = now + SHAKE_DURATION_NANOS;
             }
         }
@@ -94,10 +132,14 @@ public final class NoiseHudOverlay {
     public static void reset() {
         displayedNoise = 0.0;
         peakNoise = 0.0;
+        displayedVoice = 0.0;
+        peakVoice = 0.0;
         muffledByRain = false;
+        voiceWhispering = false;
         mobAlertState = 0;
         hudAlpha = 0.0F;
         peakHoldEndNanos = 0L;
+        peakVoiceHoldEndNanos = 0L;
         shakeEndNanos = 0L;
         lastFrameNanos = System.nanoTime();
     }
@@ -136,9 +178,31 @@ public final class NoiseHudOverlay {
                 peakNoise = displayedNoise;
             }
 
+            if (displayedVoice > 0.0) {
+                double voiceDecay = Math.max(5.5, displayedVoice * 2.1);
+                displayedVoice = Math.max(0.0, displayedVoice - voiceDecay * dtSec);
+                if (displayedVoice <= 0.05) {
+                    displayedVoice = 0.0;
+                    voiceWhispering = false;
+                }
+            }
+
+            if (peakVoice > displayedVoice) {
+                if (now >= peakVoiceHoldEndNanos) {
+                    double voicePeakDrop = Math.max(7.0, peakVoice * 1.6);
+                    peakVoice = Math.max(displayedVoice, peakVoice - voicePeakDrop * dtSec);
+                }
+            } else {
+                peakVoice = displayedVoice;
+            }
+
+            boolean voiceActive = cfg.hudVoiceMode != ModConfig.HudVoiceMode.HIDDEN
+                    && (displayedVoice > 0.05 || (cfg.hudShowPeakHold && peakVoice > 0.05));
+
             boolean shouldShow = cfg.hudAlwaysShow
                     || displayedNoise > 0.05
                     || (cfg.hudShowPeakHold && peakNoise > 0.05)
+                    || voiceActive
                     || (cfg.hudShowMobAlert && mobAlertState > 0);
             float targetAlpha = shouldShow ? 1.0F : 0.0F;
             float alphaSpeed = shouldShow ? 8.0F : 4.5F;
@@ -154,6 +218,11 @@ public final class NoiseHudOverlay {
             return;
         }
 
+        boolean subBarVisible = cfg.hudVoiceMode == ModConfig.HudVoiceMode.SUB_BAR
+                && (displayedVoice > 0.05
+                || (cfg.hudShowPeakHold && peakVoice > 0.05)
+                || (cfg.hudAlwaysShow && VOICECHAT_LOADED && cfg.enableVoiceChat));
+
         ThemePalette palette = resolvePalette(cfg);
         Font font = mc.font;
 
@@ -164,7 +233,7 @@ public final class NoiseHudOverlay {
             shakeY = (int) (((now / 50_000_000L) + 1) % 3) - 1;
         }
 
-        int[] size = measureWidgetSize(cfg, font, mc.player.isShiftKeyDown());
+        int[] size = measureWidgetSize(cfg, font, mc.player.isShiftKeyDown(), subBarVisible);
         int panelWidth = size[0];
         int panelHeight = size[1];
 
@@ -200,12 +269,6 @@ public final class NoiseHudOverlay {
                 localX = -panelWidth;
                 localY = -panelHeight;
             }
-            case ABOVE_ACTION_BAR -> {
-                anchorX = screenW / 2.0F + cfg.hudOffsetX;
-                anchorY = (screenH - 72.0F) + cfg.hudOffsetY;
-                localX = -panelWidth / 2;
-                localY = -panelHeight;
-            }
             default -> {
                 anchorX = screenW / 2.0F + cfg.hudOffsetX;
                 anchorY = (screenH - 72.0F) + cfg.hudOffsetY;
@@ -223,15 +286,15 @@ public final class NoiseHudOverlay {
         graphics.pose().scale(scale, scale);
 
         switch (cfg.hudStyle) {
-            case BAR -> renderBarStyle(graphics, font, cfg, palette, drawX, drawY, panelWidth, panelHeight, effectiveAlpha, now, mc.player.isShiftKeyDown());
-            case BLOCKS -> renderBlocksStyle(graphics, font, cfg, palette, drawX, drawY, panelWidth, panelHeight, effectiveAlpha, now, mc.player.isShiftKeyDown());
-            case MINIMAL -> renderMinimalStyle(graphics, font, cfg, palette, drawX, drawY, effectiveAlpha, now);
+            case BAR -> renderBarStyle(graphics, font, cfg, palette, drawX, drawY, panelWidth, panelHeight, effectiveAlpha, now, mc.player.isShiftKeyDown(), subBarVisible);
+            case BLOCKS -> renderBlocksStyle(graphics, font, cfg, palette, drawX, drawY, panelWidth, panelHeight, effectiveAlpha, now, mc.player.isShiftKeyDown(), subBarVisible);
+            case MINIMAL -> renderMinimalStyle(graphics, font, cfg, palette, drawX, drawY, effectiveAlpha, now, subBarVisible);
         }
 
         graphics.pose().popMatrix();
     }
 
-    private static int[] measureWidgetSize(ModConfig cfg, Font font, boolean isSneaking) {
+    private static int[] measureWidgetSize(ModConfig cfg, Font font, boolean isSneaking, boolean subBarVisible) {
         String alertBadge = getAlertBadge(cfg);
         int alertW = alertBadge.isEmpty() ? 0 : font.width(alertBadge) + 6;
 
@@ -240,20 +303,23 @@ public final class NoiseHudOverlay {
                 int topW = measureTopTextWidth(cfg, font, isSneaking);
                 int barRowW = BAR_WIDTH + alertW;
                 int w = Math.max(114, Math.max(topW, barRowW) + 12);
-                yield new int[]{w, 25};
+                int h = subBarVisible ? 29 : 25;
+                yield new int[]{w, h};
             }
             case BLOCKS -> {
-                int blocksW = font.width("█") * BLOCK_SEGMENTS;
-                String numTag = cfg.hudShowNumericValue ? " (" + Math.round(displayedNoise) + ")" : "";
+                int blocksW = font.width(BLOCK_FILLED) * BLOCK_SEGMENTS;
+                double headline = getHeadlineNoise(cfg);
+                String numTag = cfg.hudShowNumericValue ? " (" + Math.round(headline) + ")" : "";
                 int tagsW = measureExtraTagsWidth(cfg, font, isSneaking);
                 int contentW = font.width(COMP_PREFIX_COLON) + blocksW + font.width(numTag) + tagsW + alertW;
                 int pad = cfg.hudShowBackground ? 10 : 0;
-                int h = cfg.hudShowBackground ? 16 : font.lineHeight;
+                int h = (cfg.hudShowBackground ? 16 : font.lineHeight) + (subBarVisible ? 5 : 0);
                 yield new int[]{contentW + pad, h};
             }
             case MINIMAL -> {
                 int w = MINIMAL_BAR_WIDTH + (alertBadge.isEmpty() ? 0 : font.width(alertBadge) + 4);
-                int h = Math.max(MINIMAL_BAR_HEIGHT + 2, alertBadge.isEmpty() ? MINIMAL_BAR_HEIGHT + 2 : font.lineHeight);
+                int minH = subBarVisible ? (MINIMAL_BAR_HEIGHT + MINIMAL_VOICE_HEIGHT + 4) : (MINIMAL_BAR_HEIGHT + 2);
+                int h = Math.max(minH, alertBadge.isEmpty() ? minH : font.lineHeight);
                 yield new int[]{w, h};
             }
         };
@@ -270,7 +336,8 @@ public final class NoiseHudOverlay {
             int panelHeight,
             float alpha,
             long now,
-            boolean isSneaking
+            boolean isSneaking,
+            boolean subBarVisible
     ) {
         if (cfg.hudShowBackground) {
             int bgColor = applyAlpha(COLOR_BG, alpha);
@@ -282,15 +349,16 @@ public final class NoiseHudOverlay {
             graphics.outline(px, py, panelWidth, panelHeight, borderColor);
         }
 
+        double headlineNoise = getHeadlineNoise(cfg);
         Component statusComp;
         int statusColor;
-        if (displayedNoise <= 0.05) {
+        if (headlineNoise <= 0.05) {
             statusComp = COMP_QUIET;
             statusColor = COLOR_SILENT_TEXT;
-        } else if (displayedNoise <= 8.0) {
+        } else if (headlineNoise <= 8.0) {
             statusComp = COMP_QUIET;
             statusColor = palette.quiet();
-        } else if (displayedNoise < LOUD_THRESHOLD) {
+        } else if (headlineNoise < LOUD_THRESHOLD) {
             statusComp = COMP_MEDIUM;
             statusColor = palette.medium();
         } else {
@@ -298,9 +366,10 @@ public final class NoiseHudOverlay {
             statusColor = palette.loud();
         }
 
-        String numTag = cfg.hudShowNumericValue ? " (" + Math.round(displayedNoise) + ")" : "";
+        String numTag = cfg.hudShowNumericValue ? " (" + Math.round(headlineNoise) + ")" : "";
         boolean showSneak = cfg.hudShowStatusTags && isSneaking;
         boolean showRain = cfg.hudShowStatusTags && muffledByRain && displayedNoise > 0.05;
+        boolean showVoiceTag = isVoiceTagVisible(cfg);
 
         int textX = px + 6;
         int textY = py + 4;
@@ -320,6 +389,12 @@ public final class NoiseHudOverlay {
         }
         if (showRain) {
             graphics.text(font, COMP_TAG_RAIN.getVisualOrderText(), textX, textY, applyAlpha(COLOR_RAIN, alpha), true);
+            textX += font.width(COMP_TAG_RAIN);
+        }
+        if (showVoiceTag) {
+            Component voiceComp = voiceWhispering ? COMP_TAG_WHISPER : COMP_TAG_VOICE;
+            int voiceTagColor = voiceWhispering ? COLOR_WHISPER_TAG : COLOR_VOICE_TAG;
+            graphics.text(font, voiceComp.getVisualOrderText(), textX, textY, applyAlpha(voiceTagColor, alpha), true);
         }
 
         String alertBadge = getAlertBadge(cfg);
@@ -328,11 +403,16 @@ public final class NoiseHudOverlay {
         int barX = px + (panelWidth - barRowW) / 2;
         int barY = py + 15;
 
-        drawPixelBar(graphics, cfg, palette, barX, barY, BAR_WIDTH, BAR_HEIGHT, true, alpha);
+        drawPixelBar(graphics, cfg, palette, displayedNoise, peakNoise, barX, barY, BAR_WIDTH, BAR_HEIGHT, true, false, alpha);
+
+        if (subBarVisible) {
+            drawPixelBar(graphics, cfg, palette, displayedVoice, peakVoice, barX, barY + BAR_HEIGHT + 2, BAR_WIDTH, VOICE_SUB_BAR_HEIGHT, false, true, alpha);
+        }
 
         if (!alertBadge.isEmpty()) {
             int alertColor = getAlertBadgeColor(now);
-            graphics.text(font, alertBadge, barX + BAR_WIDTH + 6, barY - 2, applyAlpha(alertColor, alpha), true);
+            int alertY = subBarVisible ? (barY - 1) : (barY - 2);
+            graphics.text(font, alertBadge, barX + BAR_WIDTH + 6, alertY, applyAlpha(alertColor, alpha), true);
         }
     }
 
@@ -347,7 +427,8 @@ public final class NoiseHudOverlay {
             int panelHeight,
             float alpha,
             long now,
-            boolean isSneaking
+            boolean isSneaking,
+            boolean subBarVisible
     ) {
         if (cfg.hudShowBackground) {
             int bgColor = applyAlpha(COLOR_BG, alpha);
@@ -368,23 +449,24 @@ public final class NoiseHudOverlay {
 
         double ratio = Math.clamp(displayedNoise / MAX_NOISE_SCALE, 0.0, 1.0);
         int filledBlocks = displayedNoise <= 0.05 ? 0 : Math.clamp((int) Math.round(ratio * BLOCK_SEGMENTS), 1, BLOCK_SEGMENTS);
-        int blockW = font.width("█");
-        int emptyW = font.width("░");
+        int blockW = font.width(BLOCK_FILLED);
+        int emptyW = font.width(BLOCK_EMPTY);
+        int blocksStartX = textX;
 
         for (int i = 0; i < BLOCK_SEGMENTS; i++) {
             if (i < filledBlocks) {
                 float t = i / (float) (BLOCK_SEGMENTS - 1);
                 int col = getGradientColor(palette, t);
-                graphics.text(font, "█", textX, textY, applyAlpha(col, alpha), true);
+                graphics.text(font, BLOCK_FILLED, textX, textY, applyAlpha(col, alpha), true);
                 textX += blockW;
             } else {
-                graphics.text(font, "░", textX, textY, applyAlpha(COLOR_EMPTY_BLOCK, alpha), true);
+                graphics.text(font, BLOCK_EMPTY, textX, textY, applyAlpha(COLOR_EMPTY_BLOCK, alpha), true);
                 textX += emptyW;
             }
         }
 
         if (cfg.hudShowNumericValue) {
-            String num = " (" + Math.round(displayedNoise) + ")";
+            String num = " (" + Math.round(getHeadlineNoise(cfg)) + ")";
             graphics.text(font, num, textX, textY, applyAlpha(COLOR_LABEL, alpha), true);
             textX += font.width(num);
         }
@@ -398,6 +480,19 @@ public final class NoiseHudOverlay {
                 graphics.text(font, COMP_TAG_RAIN.getVisualOrderText(), textX, textY, applyAlpha(COLOR_RAIN, alpha), true);
                 textX += font.width(COMP_TAG_RAIN);
             }
+        }
+
+        if (isVoiceTagVisible(cfg)) {
+            Component voiceComp = voiceWhispering ? COMP_TAG_WHISPER : COMP_TAG_VOICE;
+            int voiceTagColor = voiceWhispering ? COLOR_WHISPER_TAG : COLOR_VOICE_TAG;
+            graphics.text(font, voiceComp.getVisualOrderText(), textX, textY, applyAlpha(voiceTagColor, alpha), true);
+            textX += font.width(voiceComp);
+        }
+
+        if (subBarVisible) {
+            int subW = Math.max(48, blockW * BLOCK_SEGMENTS);
+            int subY = textY + font.lineHeight + 1;
+            drawPixelBar(graphics, cfg, palette, displayedVoice, peakVoice, blocksStartX, subY, subW, 2, false, true, alpha);
         }
 
         String alertBadge = getAlertBadge(cfg);
@@ -414,11 +509,17 @@ public final class NoiseHudOverlay {
             int px,
             int py,
             float alpha,
-            long now
+            long now,
+            boolean subBarVisible
     ) {
         int barY = py + 1;
-        graphics.outline(px - 1, barY - 1, MINIMAL_BAR_WIDTH + 2, MINIMAL_BAR_HEIGHT + 2, applyAlpha(0xAA000000, alpha));
-        drawPixelBar(graphics, cfg, palette, px, barY, MINIMAL_BAR_WIDTH, MINIMAL_BAR_HEIGHT, false, alpha);
+        int totalH = subBarVisible ? (MINIMAL_BAR_HEIGHT + MINIMAL_VOICE_HEIGHT + 2) : MINIMAL_BAR_HEIGHT;
+        graphics.outline(px - 1, barY - 1, MINIMAL_BAR_WIDTH + 2, totalH + 2, applyAlpha(0xAA000000, alpha));
+        drawPixelBar(graphics, cfg, palette, displayedNoise, peakNoise, px, barY, MINIMAL_BAR_WIDTH, MINIMAL_BAR_HEIGHT, false, false, alpha);
+
+        if (subBarVisible) {
+            drawPixelBar(graphics, cfg, palette, displayedVoice, peakVoice, px, barY + MINIMAL_BAR_HEIGHT + 2, MINIMAL_BAR_WIDTH, MINIMAL_VOICE_HEIGHT, false, true, alpha);
+        }
 
         String alertBadge = getAlertBadge(cfg);
         if (!alertBadge.isEmpty()) {
@@ -430,20 +531,23 @@ public final class NoiseHudOverlay {
             GuiGraphicsExtractor graphics,
             ModConfig cfg,
             ThemePalette palette,
+            double value,
+            double peakValue,
             int barX,
             int barY,
             int width,
             int height,
             boolean drawTicks,
+            boolean isVoiceBar,
             float alpha
     ) {
         graphics.fill(barX, barY, barX + width, barY + height, applyAlpha(COLOR_TRACK, alpha));
 
-        double fillRatio = Math.clamp(displayedNoise / MAX_NOISE_SCALE, 0.0, 1.0);
+        double fillRatio = Math.clamp(value / MAX_NOISE_SCALE, 0.0, 1.0);
         int filledPx = (int) Math.round(fillRatio * width);
         for (int col = 0; col < filledPx; col++) {
-            float t = col / (float) (width - 1);
-            int gradColor = getGradientColor(palette, t);
+            float t = width > 1 ? col / (float) (width - 1) : 1.0F;
+            int gradColor = isVoiceBar ? getVoiceBarColor(cfg, palette, t) : getGradientColor(palette, t);
             graphics.fill(barX + col, barY, barX + col + 1, barY + height, applyAlpha(gradColor, alpha));
         }
 
@@ -455,30 +559,47 @@ public final class NoiseHudOverlay {
             }
         }
 
-        if (cfg.hudShowPeakHold && peakNoise > 0.5) {
-            double peakRatio = Math.clamp(peakNoise / MAX_NOISE_SCALE, 0.0, 1.0);
+        if (cfg.hudShowPeakHold && peakValue > 0.5) {
+            double peakRatio = Math.clamp(peakValue / MAX_NOISE_SCALE, 0.0, 1.0);
             int peakW = drawTicks ? 2 : 1;
             int peakX = barX + Math.clamp((int) Math.round(peakRatio * (width - peakW)), 0, width - peakW);
-            graphics.fill(peakX, barY - 1, peakX + peakW, barY + height + 1, applyAlpha(COLOR_PEAK, alpha));
+            int padY = isVoiceBar ? 0 : 1;
+            graphics.fill(peakX, barY - padY, peakX + peakW, barY + height + padY, applyAlpha(COLOR_PEAK, alpha));
         }
+    }
+
+    private static double getHeadlineNoise(ModConfig cfg) {
+        if (cfg.hudVoiceMode == ModConfig.HudVoiceMode.SUB_BAR) {
+            return Math.max(displayedNoise, displayedVoice);
+        }
+        return displayedNoise;
+    }
+
+    private static boolean isVoiceTagVisible(ModConfig cfg) {
+        if (!cfg.hudShowVoiceTags || cfg.hudVoiceMode == ModConfig.HudVoiceMode.HIDDEN) {
+            return false;
+        }
+        return displayedVoice > 0.05 || (cfg.hudVoiceMode == ModConfig.HudVoiceMode.COMBINED && voiceWhispering && displayedNoise > 0.05);
     }
 
     private static int measureTopTextWidth(ModConfig cfg, Font font, boolean isSneaking) {
         int maxStatusW = Math.max(font.width(COMP_QUIET), Math.max(font.width(COMP_MEDIUM), font.width(COMP_LOUD)));
-        String numTag = cfg.hudShowNumericValue ? " (" + Math.round(displayedNoise) + ")" : "";
+        String numTag = cfg.hudShowNumericValue ? " (" + Math.round(getHeadlineNoise(cfg)) + ")" : "";
         return font.width(COMP_PREFIX) + maxStatusW + font.width(numTag) + measureExtraTagsWidth(cfg, font, isSneaking);
     }
 
     private static int measureExtraTagsWidth(ModConfig cfg, Font font, boolean isSneaking) {
-        if (!cfg.hudShowStatusTags) {
-            return 0;
-        }
         int w = 0;
-        if (isSneaking) {
-            w += font.width(COMP_TAG_SNEAK);
+        if (cfg.hudShowStatusTags) {
+            if (isSneaking) {
+                w += font.width(COMP_TAG_SNEAK);
+            }
+            if (muffledByRain && displayedNoise > 0.05) {
+                w += font.width(COMP_TAG_RAIN);
+            }
         }
-        if (muffledByRain && displayedNoise > 0.05) {
-            w += font.width(COMP_TAG_RAIN);
+        if (isVoiceTagVisible(cfg)) {
+            w += font.width(voiceWhispering ? COMP_TAG_WHISPER : COMP_TAG_VOICE);
         }
         return w;
     }
@@ -514,6 +635,15 @@ public final class NoiseHudOverlay {
             );
             case TRAFFIC_LIGHT -> PALETTE_TRAFFIC;
         };
+    }
+
+    private static int getVoiceBarColor(ModConfig cfg, ThemePalette palette, float t) {
+        if (cfg.hudVoiceColorMode == ModConfig.HudVoiceColorMode.MATCH_THEME) {
+            return getGradientColor(palette, t);
+        }
+        int baseBright = 0xFF000000 | (cfg.customColorVoice & 0x00FFFFFF);
+        int baseDark = ARGB.linearLerp(0.45F, 0xFF000000, baseBright);
+        return ARGB.linearLerp(t, baseDark, baseBright);
     }
 
     private static int getGradientColor(ThemePalette palette, float t) {
